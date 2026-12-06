@@ -1,0 +1,113 @@
+import { madridDateOfGarminGmt, todayInMadrid, type DateRange } from "./dates.js";
+import { fitFromZip, parseLaps, type Lap } from "./fit.js";
+import type { GarminClient } from "./garmin/client.js";
+import type { HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
+import { type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
+
+export class ActivityNotFoundError extends Error {
+  constructor(id: number) {
+    super(`Activity ${String(id)} was not found`);
+  }
+}
+
+function clampToToday(range: DateRange): DateRange | null {
+  const today = todayInMadrid();
+  if (range.start > today) return null;
+  return { start: range.start, end: range.end < today ? range.end : today };
+}
+
+export class GarminData {
+  constructor(
+    private readonly store: Store,
+    private readonly client: GarminClient,
+  ) {}
+
+  async activities(range: DateRange, force = false): Promise<SummarizedActivity[]> {
+    const clamped = clampToToday(range);
+    if (clamped === null) return [];
+    await this.#refresh("activities", clamped, force, async (chunk) => {
+      this.store.upsertActivities(await this.client.searchActivities(chunk));
+    });
+    return this.store.activitiesBetween(clamped);
+  }
+
+  async activity(id: number): Promise<StoredActivity> {
+    const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
+    if (stored.detail !== null) return stored;
+    const detail = await this.client.activity(id);
+    this.store.setActivityDetail(id, detail);
+    return { ...stored, detail };
+  }
+
+  async laps(id: number): Promise<Lap[]> {
+    const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
+    if (stored.laps !== null) return stored.laps;
+    const laps = parseLaps(fitFromZip(await this.client.activityFile(id)));
+    this.store.setActivityLaps(id, laps);
+    return laps;
+  }
+
+  async daily<K extends DailyKind>(kind: K, range: DateRange, force = false): Promise<DailyRecord<K>[]> {
+    const clamped = clampToToday(range);
+    if (clamped === null) return [];
+    await this.#refresh(kind, clamped, force, (chunk) => this.#fetchDaily(kind, chunk));
+    return this.store.dailyBetween(kind, clamped);
+  }
+
+  heartRateZones(): Promise<HeartRateZones[]> {
+    return this.client.heartRateZones();
+  }
+
+  activityIdsWithoutLaps(range: DateRange): number[] {
+    return this.store.activityIdsWithoutLaps(range);
+  }
+
+  async #fetchActivitySummary(id: number): Promise<StoredActivity> {
+    const detail = await this.client.activity(id);
+    const date = madridDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
+    await this.activities({ start: date, end: date }, true);
+    const stored = this.store.activity(id);
+    if (stored === undefined) throw new ActivityNotFoundError(id);
+    this.store.setActivityDetail(id, detail);
+    return { ...stored, detail };
+  }
+
+  async #fetchDaily(kind: DailyKind, range: DateRange): Promise<void> {
+    switch (kind) {
+      case "sleep":
+        this.store.upsertDaily(kind, (await this.client.sleep(range)).map((data) => ({ date: data.calendarDate, data })));
+        return;
+      case "hrv":
+        this.store.upsertDaily(kind, (await this.client.hrv(range)).map((data) => ({ date: data.calendarDate, data })));
+        return;
+      case "daily_summary":
+        this.store.upsertDaily(
+          kind,
+          (await this.client.dailySummaries(range)).map((data) => ({ date: data.calendarDate, data })),
+        );
+        return;
+      case "vo2max":
+        this.store.upsertDaily(
+          kind,
+          (await this.client.vo2max(range)).flatMap((data) => {
+            const date = data.generic?.calendarDate ?? data.cycling?.calendarDate;
+            return date === undefined ? [] : [{ date, data }];
+          }),
+        );
+        return;
+    }
+  }
+
+  async #refresh(
+    kind: FetchKind,
+    range: DateRange,
+    force: boolean,
+    fetchRange: (range: DateRange) => Promise<void>,
+  ): Promise<void> {
+    for (const stale of force ? [range] : this.store.staleRanges(kind, range)) {
+      const fetchedAt = Date.now();
+      await fetchRange(stale);
+      this.store.markFetched(kind, stale, fetchedAt);
+    }
+  }
+}

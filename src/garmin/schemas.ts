@@ -33,6 +33,7 @@ export const summarizedActivitySchema = z.looseObject({
   activeSets: num,
   totalReps: num,
   summarizedExerciseSets: z.array(exerciseSetSchema).nullish(),
+  manualActivity: z.boolean().nullish(),
 });
 export type SummarizedActivity = z.infer<typeof summarizedActivitySchema>;
 

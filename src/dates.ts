@@ -94,3 +94,7 @@ export function todayInMadrid(now = Date.now()): string {
 export function parseGarminGmt(value: string): number {
   return Date.parse(`${value.replace(" ", "T")}Z`);
 }
+
+export function madridDateOfGarminGmt(value: string): string {
+  return madridDate(parseGarminGmt(value));
+}

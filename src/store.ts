@@ -1,0 +1,150 @@
+import type { z } from "zod";
+import { addDays, eachDate, madridDateOfGarminGmt, madridMidnight, type DateRange } from "./dates.js";
+import type { Db } from "./db.js";
+import type { Lap } from "./fit.js";
+import {
+  activityDetailSchema,
+  dailySleepSchema,
+  dailySummarySchema,
+  hrvSummarySchema,
+  maxMetSchema,
+  summarizedActivitySchema,
+  type ActivityDetail,
+  type SummarizedActivity,
+} from "./garmin/schemas.js";
+
+export const DAILY_SCHEMAS = {
+  sleep: dailySleepSchema,
+  hrv: hrvSummarySchema,
+  daily_summary: dailySummarySchema,
+  vo2max: maxMetSchema,
+};
+export type DailyKind = keyof typeof DAILY_SCHEMAS;
+export type DailyRecord<K extends DailyKind> = z.infer<(typeof DAILY_SCHEMAS)[K]>;
+export type FetchKind = DailyKind | "activities";
+
+export type StoredActivity = {
+  summary: SummarizedActivity;
+  detail: ActivityDetail | null;
+  laps: Lap[] | null;
+};
+
+type ActivityRow = { summary: string; detail: string | null; laps: string | null };
+
+export class Store {
+  constructor(private readonly db: Db) {}
+
+  upsertActivities(activities: SummarizedActivity[]): void {
+    const upsert = this.db.prepare(`
+      INSERT INTO activities (id, start_date, summary) VALUES (?, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET start_date = excluded.start_date, summary = excluded.summary
+    `);
+    this.db.transaction(() => {
+      for (const activity of activities) {
+        upsert.run(activity.activityId, madridDateOfGarminGmt(activity.startTimeGMT), JSON.stringify(activity));
+      }
+    })();
+  }
+
+  activitiesBetween({ start, end }: DateRange): SummarizedActivity[] {
+    const rows = this.db
+      .prepare<[string, string], { summary: string }>(
+        "SELECT summary FROM activities WHERE start_date BETWEEN ? AND ? ORDER BY start_date, id",
+      )
+      .all(start, end);
+    return rows.map((row) => summarizedActivitySchema.parse(JSON.parse(row.summary)));
+  }
+
+  activity(id: number): StoredActivity | undefined {
+    const row = this.db
+      .prepare<[number], ActivityRow>("SELECT summary, detail, laps FROM activities WHERE id = ?")
+      .get(id);
+    if (row === undefined) return undefined;
+    return {
+      summary: summarizedActivitySchema.parse(JSON.parse(row.summary)),
+      detail: row.detail === null ? null : activityDetailSchema.parse(JSON.parse(row.detail)),
+      laps: row.laps === null ? null : (JSON.parse(row.laps) as Lap[]),
+    };
+  }
+
+  activityIdsWithoutLaps({ start, end }: DateRange): number[] {
+    const rows = this.db
+      .prepare<[string, string], { id: number; summary: string }>(
+        "SELECT id, summary FROM activities WHERE laps IS NULL AND start_date BETWEEN ? AND ? ORDER BY start_date, id",
+      )
+      .all(start, end);
+    return rows
+      .filter((row) => summarizedActivitySchema.parse(JSON.parse(row.summary)).manualActivity !== true)
+      .map((row) => row.id);
+  }
+
+  setActivityDetail(id: number, detail: ActivityDetail): void {
+    this.db.prepare("UPDATE activities SET detail = ? WHERE id = ?").run(JSON.stringify(detail), id);
+  }
+
+  setActivityLaps(id: number, laps: Lap[]): void {
+    this.db.prepare("UPDATE activities SET laps = ? WHERE id = ?").run(JSON.stringify(laps), id);
+  }
+
+  upsertDaily<K extends DailyKind>(kind: K, records: { date: string; data: DailyRecord<K> }[]): void {
+    const upsert = this.db.prepare(`
+      INSERT INTO daily_records (kind, date, data) VALUES (?, ?, ?)
+      ON CONFLICT (kind, date) DO UPDATE SET data = excluded.data
+    `);
+    this.db.transaction(() => {
+      for (const { date, data } of records) upsert.run(kind, date, JSON.stringify(data));
+    })();
+  }
+
+  dailyBetween<K extends DailyKind>(kind: K, { start, end }: DateRange): DailyRecord<K>[] {
+    const rows = this.db
+      .prepare<[string, string, string], { data: string }>(
+        "SELECT data FROM daily_records WHERE kind = ? AND date BETWEEN ? AND ? ORDER BY date",
+      )
+      .all(kind, start, end);
+    return rows.map((row) => DAILY_SCHEMAS[kind].parse(JSON.parse(row.data)) as DailyRecord<K>);
+  }
+
+  markFetched(kind: FetchKind, range: DateRange, fetchedAt: number): void {
+    const upsert = this.db.prepare(`
+      INSERT INTO fetched_days (kind, date, fetched_at) VALUES (?, ?, ?)
+      ON CONFLICT (kind, date) DO UPDATE SET fetched_at = excluded.fetched_at
+    `);
+    this.db.transaction(() => {
+      for (const date of eachDate(range)) upsert.run(kind, date, fetchedAt);
+    })();
+  }
+
+  staleRanges(kind: FetchKind, range: DateRange): DateRange[] {
+    const fetchedAt = new Map(
+      this.db
+        .prepare<[string, string, string], { date: string; fetched_at: number }>(
+          "SELECT date, fetched_at FROM fetched_days WHERE kind = ? AND date BETWEEN ? AND ?",
+        )
+        .all(kind, range.start, range.end)
+        .map((row) => [row.date, row.fetched_at]),
+    );
+    const isFinal = (date: string): boolean => (fetchedAt.get(date) ?? 0) >= madridMidnight(addDays(date, 1));
+
+    const stale: DateRange[] = [];
+    for (const date of eachDate(range)) {
+      if (isFinal(date)) continue;
+      const last = stale.at(-1);
+      if (last !== undefined && addDays(last.end, 1) === date) last.end = date;
+      else stale.push({ start: date, end: date });
+    }
+    return stale;
+  }
+
+  state(key: string): string | undefined {
+    return this.db
+      .prepare<[string], { value: string }>("SELECT value FROM sync_state WHERE key = ?")
+      .get(key)?.value;
+  }
+
+  setState(key: string, value: string): void {
+    this.db
+      .prepare("INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+      .run(key, value);
+  }
+}
