@@ -1,12 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
+import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Express, NextFunction, Request, Response } from "express";
+import type { GithubOAuthProvider } from "./auth/github-provider.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import { registerTools } from "./tools.js";
 
 export const MCP_PATH = "/mcp";
+export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
 
 function logRequests(req: Request, res: Response, next: NextFunction): void {
   const startedAt = performance.now();
@@ -37,7 +41,21 @@ async function handleMcp(data: GarminData, req: Request, res: Response): Promise
   await transport.handleRequest(req, res, req.body);
 }
 
-export function createApp(config: ServerConfig, data: GarminData): Express {
+async function handleGithubCallback(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
+  const { state, code } = req.query;
+  const redirect =
+    typeof state === "string"
+      ? await provider.completeUpstreamLogin(state, typeof code === "string" ? code : undefined)
+      : undefined;
+  if (redirect === undefined) {
+    res.status(400).type("text/plain").send("This sign-in attempt is unknown or expired. Start again from Claude.");
+    return;
+  }
+  res.redirect(302, redirect.href);
+}
+
+export function createApp(config: ServerConfig, data: GarminData, provider: GithubOAuthProvider): Express {
+  const mcpUrl = new URL(MCP_PATH, config.publicUrl);
   const app = createMcpExpressApp({
     host: "127.0.0.1",
     allowedHosts: ["127.0.0.1", "localhost", config.publicUrl.hostname],
@@ -48,6 +66,26 @@ export function createApp(config: ServerConfig, data: GarminData): Express {
   app.get("/healthz", (_req, res) => {
     res.json({ ok: true });
   });
+  app.use(
+    mcpAuthRouter({
+      provider,
+      issuerUrl: new URL(config.publicUrl.origin),
+      resourceServerUrl: mcpUrl,
+      resourceName: "Garmin (personal)",
+    }),
+  );
+  app.get(GITHUB_CALLBACK_PATH, (req, res, next) => {
+    handleGithubCallback(provider, req, res).catch(next);
+  });
+
+  app.use(
+    MCP_PATH,
+    requireBearerAuth({
+      verifier: provider,
+      resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
+      expectedResource: mcpUrl,
+    }),
+  );
   app.post(MCP_PATH, (req, res, next) => {
     handleMcp(data, req, res).catch(next);
   });

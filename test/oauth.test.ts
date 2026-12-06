@@ -1,0 +1,244 @@
+import type { Server } from "node:http";
+import pkceChallenge from "pkce-challenge";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createApp } from "../src/app.js";
+import { GithubOAuthProvider, type UpstreamIdentity } from "../src/auth/github-provider.js";
+import { OAuthStore } from "../src/auth/oauth-store.js";
+import { GarminData } from "../src/data.js";
+import { openDatabase } from "../src/db.js";
+import { GarminClient } from "../src/garmin/client.js";
+import { Store } from "../src/store.js";
+
+const PUBLIC_URL = new URL("https://garmin.example.test");
+const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
+const RESOURCE = "https://garmin.example.test/mcp";
+
+const upstream = {
+  nextLogin: "Acox446",
+  authorizeUrl: (state: string) => new URL(`https://github.example.test/authorize?state=${state}`),
+  login(): Promise<string> {
+    return Promise.resolve(this.nextLogin);
+  },
+} satisfies UpstreamIdentity & { nextLogin: string };
+
+let server: Server;
+let base: string;
+
+beforeAll(async () => {
+  const db = openDatabase(":memory:");
+  const provider = new GithubOAuthProvider({
+    store: new OAuthStore(db),
+    github: upstream,
+    allowedGithubLogin: "acox446",
+    resourceUrl: new URL(RESOURCE),
+  });
+  const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubLogin: "acox446" }, data, provider);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("server did not bind");
+  base = `http://127.0.0.1:${String(address.port)}`;
+});
+
+afterAll(() => {
+  server.close();
+});
+
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+async function register(redirectUri = CLAUDE_CALLBACK): Promise<Response> {
+  return fetch(`${base}/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      redirect_uris: [redirectUri],
+      client_name: "Claude",
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+    }),
+  });
+}
+
+async function authorizeAs(login: string, clientId: string, codeChallenge: string): Promise<URL> {
+  upstream.nextLogin = login;
+  const authorize = new URL(`${base}/authorize`);
+  for (const [key, value] of Object.entries({
+    client_id: clientId,
+    redirect_uri: CLAUDE_CALLBACK,
+    response_type: "code",
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+    state: "client-state",
+    resource: RESOURCE,
+  })) {
+    authorize.searchParams.set(key, value);
+  }
+  const toGithub = await fetch(authorize, { redirect: "manual" });
+  expect(toGithub.status).toBe(302);
+  const upstreamState = new URL(toGithub.headers.get("location") ?? "").searchParams.get("state") ?? "";
+  const callback = await fetch(`${base}/oauth/github/callback?state=${upstreamState}&code=github-code`, {
+    redirect: "manual",
+  });
+  expect(callback.status).toBe(302);
+  return new URL(callback.headers.get("location") ?? "");
+}
+
+function token(params: Record<string, string>): Promise<Response> {
+  return fetch(`${base}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params),
+  });
+}
+
+function initialize(accessToken?: string): Promise<Response> {
+  return fetch(`${base}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      ...(accessToken === undefined ? {} : { Authorization: `Bearer ${accessToken}` }),
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+    }),
+  });
+}
+
+describe("discovery", () => {
+  it("publishes protected resource metadata pointing at this authorization server", async () => {
+    const metadata = await json(await fetch(`${base}/.well-known/oauth-protected-resource/mcp`));
+    expect(metadata["resource"]).toBe(RESOURCE);
+    expect(metadata["authorization_servers"]).toEqual(["https://garmin.example.test/"]);
+  });
+
+  it("publishes authorization server metadata with PKCE and dynamic registration", async () => {
+    const metadata = await json(await fetch(`${base}/.well-known/oauth-authorization-server`));
+    expect(metadata).toMatchObject({
+      issuer: "https://garmin.example.test/",
+      authorization_endpoint: "https://garmin.example.test/authorize",
+      token_endpoint: "https://garmin.example.test/token",
+      registration_endpoint: "https://garmin.example.test/register",
+      code_challenge_methods_supported: ["S256"],
+    });
+  });
+
+  it("answers an unauthenticated MCP request with 401 and the resource metadata URL", async () => {
+    const response = await initialize();
+    expect(response.status).toBe(401);
+    expect(response.headers.get("www-authenticate")).toContain(
+      'resource_metadata="https://garmin.example.test/.well-known/oauth-protected-resource/mcp"',
+    );
+  });
+
+  it("rejects an invalid bearer token", async () => {
+    expect((await initialize("not-a-token")).status).toBe(401);
+  });
+});
+
+describe("dynamic client registration", () => {
+  it("refuses redirect URIs other than Claude's callback or loopback", async () => {
+    const response = await register("https://attacker.example/callback");
+    expect(response.status).toBe(400);
+    expect((await json(response))["error"]).toBe("invalid_client_metadata");
+  });
+
+  it("accepts a loopback redirect for local tools such as the MCP Inspector", async () => {
+    expect((await register("http://localhost:6274/oauth/callback")).status).toBe(201);
+  });
+});
+
+describe("authorization code flow", () => {
+  it("signs in the allowed GitHub user, issues tokens and serves /mcp", async () => {
+    const clientId = String((await json(await register()))["client_id"]);
+    const { code_verifier, code_challenge } = await pkceChallenge();
+    const redirect = await authorizeAs("Acox446", clientId, code_challenge);
+    expect(redirect.origin + redirect.pathname).toBe(CLAUDE_CALLBACK);
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+    const code = redirect.searchParams.get("code") ?? "";
+
+    const wrongVerifier = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      code,
+      code_verifier: (await pkceChallenge()).code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+    });
+    expect(wrongVerifier.status).toBe(400);
+
+    const issued = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      code,
+      code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+      resource: RESOURCE,
+    });
+    expect(issued.status).toBe(200);
+    const tokens = await json(issued);
+    expect(tokens).toMatchObject({ token_type: "Bearer", expires_in: 3600 });
+
+    expect((await initialize(String(tokens["access_token"]))).status).toBe(200);
+
+    const replay = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      code,
+      code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+    });
+    expect(replay.status).toBe(400);
+
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: String(tokens["refresh_token"]),
+    });
+    expect(refreshed.status).toBe(200);
+    expect((await initialize(String((await json(refreshed))["access_token"]))).status).toBe(200);
+
+    const reusedRefresh = await token({
+      grant_type: "refresh_token",
+      client_id: clientId,
+      refresh_token: String(tokens["refresh_token"]),
+    });
+    expect(reusedRefresh.status).toBe(400);
+  });
+
+  it("denies any other GitHub user without issuing a code", async () => {
+    const clientId = String((await json(await register()))["client_id"]);
+    const { code_challenge } = await pkceChallenge();
+    const redirect = await authorizeAs("someone-else", clientId, code_challenge);
+    expect(redirect.searchParams.get("error")).toBe("access_denied");
+    expect(redirect.searchParams.get("code")).toBeNull();
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+  });
+
+  it("refuses a token request for a different resource", async () => {
+    const clientId = String((await json(await register()))["client_id"]);
+    const { code_verifier, code_challenge } = await pkceChallenge();
+    const code = (await authorizeAs("Acox446", clientId, code_challenge)).searchParams.get("code") ?? "";
+    const response = await token({
+      grant_type: "authorization_code",
+      client_id: clientId,
+      code,
+      code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+      resource: "https://other.example.test/mcp",
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("rejects a GitHub callback with an unknown state", async () => {
+    const response = await fetch(`${base}/oauth/github/callback?state=forged&code=x`, { redirect: "manual" });
+    expect(response.status).toBe(400);
+  });
+});
