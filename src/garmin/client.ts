@@ -2,11 +2,11 @@ import { z } from "zod";
 import { splitDateRange, type DateRange } from "../dates.js";
 import {
   activityDetailSchema,
-  dailySleepSchema,
   dailySummariesSchema,
   heartRateZonesSchema,
   hrvDailySummarySchema,
   maxMetSchema,
+  sleepResponseSchema,
   summarizedActivitySchema,
   type ActivityDetail,
   type DailySleep,
@@ -47,7 +47,7 @@ function tokenExpiry(jwt: string): number {
 }
 
 export class GarminClient {
-  #token: BearerToken | undefined;
+  #token: Promise<BearerToken> | undefined;
 
   constructor(private readonly readApiKey: () => Promise<string>) {}
 
@@ -93,7 +93,7 @@ export class GarminClient {
 
   async sleep(range: DateRange): Promise<DailySleep[]> {
     return this.#perChunk(range, async (chunk) => {
-      const nights = z.array(dailySleepSchema).parse(
+      const nights = z.array(sleepResponseSchema).parse(
         await this.#getJson("/sleep-service/sleep/dailySleepSummariesByDate", {
           startDate: chunk.start,
           endDate: chunk.end,
@@ -154,7 +154,17 @@ export class GarminClient {
   }
 
   async #bearerToken(): Promise<string> {
-    if (this.#token && this.#token.expiresAt - Date.now() > TOKEN_REFRESH_WINDOW_MS) return this.#token.value;
+    const cached = this.#token === undefined ? undefined : await this.#token;
+    if (cached && cached.expiresAt - Date.now() > TOKEN_REFRESH_WINDOW_MS) return cached.value;
+    const refresh = this.#exchangeApiKey();
+    this.#token = refresh;
+    refresh.catch(() => {
+      if (this.#token === refresh) this.#token = undefined;
+    });
+    return (await refresh).value;
+  }
+
+  async #exchangeApiKey(): Promise<BearerToken> {
     const response = await fetch(new URL(TOKEN_PATH, BASE_URL), {
       method: "POST",
       headers: { Accept: "*/*", Authorization: `ApiKey ${await this.readApiKey()}` },
@@ -162,7 +172,6 @@ export class GarminClient {
     });
     if (!response.ok) throw new GarminApiError(response.status, "POST", TOKEN_PATH, await response.text());
     const value = (await response.text()).trim();
-    this.#token = { value, expiresAt: tokenExpiry(value) };
-    return value;
+    return { value, expiresAt: tokenExpiry(value) };
   }
 }
