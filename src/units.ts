@@ -14,3 +14,7 @@ export function formatPace(secondsPerKm: number | null): string | null {
   const seconds = Math.round(secondsPerKm % 60);
   return `${String(minutes)}:${String(seconds).padStart(2, "0")}/km`;
 }
+
+export function mapPresent<T, R>(value: T | null | undefined, map: (present: T) => R): R | null {
+  return value === null || value === undefined ? null : map(value);
+}
