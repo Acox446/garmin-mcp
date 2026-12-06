@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+logs/
+data/
+*.db
+*.db-*
+*.sqlite
+*.fit
+*.zip
+.env
+.env.*
+.DS_Store
