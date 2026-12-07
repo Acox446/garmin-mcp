@@ -16,8 +16,8 @@ http_status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
   -H 'Accept: application/vnd.github+json' \
   -d '{"access_token":"credential-check"}' \
   -K - "https://api.github.com/applications/$client_id/token" <<<"user = \"$client_id:$client_secret\"")
-if [[ "$http_status" == 401 || "$http_status" == 403 ]]; then
-  echo "GitHub rejected the client ID/secret (HTTP $http_status). Keychain left unchanged." >&2
+if [[ "$http_status" != 404 ]]; then
+  echo "GitHub did not confirm the client ID/secret (HTTP $http_status; 404 expected). Keychain left unchanged." >&2
   exit 1
 fi
 

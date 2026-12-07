@@ -10,7 +10,7 @@
     <string>tunnel</string>
     <string>--no-autoupdate</string>
     <string>--config</string>
-    <string>__HOME__/.cloudflared/garmin-mcp.yml</string>
+    <string>__HOME__/.cloudflared/__TUNNEL_NAME__.yml</string>
     <string>run</string>
   </array>
   <key>RunAtLoad</key>
