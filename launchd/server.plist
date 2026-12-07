@@ -13,6 +13,8 @@
   <string>__PROJECT__</string>
   <key>EnvironmentVariables</key>
   <dict>
+    <key>NODE_ENV</key>
+    <string>production</string>
     <key>GARMIN_MCP_DATA_DIR</key>
     <string>__PROJECT__/data</string>
     <key>GARMIN_MCP_PORT</key>

@@ -29,6 +29,26 @@ function methodNotAllowed(_req: Request, res: Response): void {
   });
 }
 
+function clientErrorStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null || !("status" in error)) return undefined;
+  const { status } = error;
+  return typeof status === "number" && status >= 400 && status < 500 ? status : undefined;
+}
+
+function handleError(error: unknown, req: Request, res: Response, next: NextFunction): void {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  const status = clientErrorStatus(error);
+  if (status !== undefined) {
+    res.status(status).json({ error: "bad_request" });
+    return;
+  }
+  console.error(`${new Date().toISOString()} ${req.method} ${req.path} failed:`, error);
+  res.status(500).json({ error: "internal_error" });
+}
+
 async function handleMcp(data: GarminData, req: Request, res: Response): Promise<void> {
   const server = new McpServer({ name: "garmin", version: "0.1.0" });
   registerTools(server, data);
@@ -91,5 +111,6 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
   });
   app.get(MCP_PATH, methodNotAllowed);
   app.delete(MCP_PATH, methodNotAllowed);
+  app.use(handleError);
   return app;
 }

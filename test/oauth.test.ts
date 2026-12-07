@@ -146,6 +146,19 @@ describe("discovery", () => {
   });
 });
 
+describe("error responses", () => {
+  it("answers malformed JSON with a generic 400 and no stack trace", async () => {
+    const response = await fetch(`${base}/anything`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{",
+    });
+    expect(response.status).toBe(400);
+    const body = await response.text();
+    expect(body).toBe(JSON.stringify({ error: "bad_request" }));
+  });
+});
+
 describe("dynamic client registration", () => {
   it("refuses redirect URIs other than Claude's callback or loopback", async () => {
     const response = await register("https://attacker.example/callback");
