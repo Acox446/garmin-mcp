@@ -45,9 +45,57 @@ function km(meters: number | null | undefined): number | null {
 
 const PACED_ACTIVITY = /run|walk|hik/;
 
+function isFootActivity(activity: SummarizedActivity): boolean {
+  return PACED_ACTIVITY.test(activity.activityType.typeKey);
+}
+
 function activityPace(activity: SummarizedActivity): string | null {
-  if (!activity.distance || !PACED_ACTIVITY.test(activity.activityType.typeKey)) return null;
+  if (!activity.distance || !isFootActivity(activity)) return null;
   return formatPace(paceSecondsPerKm(activity.averageSpeed));
+}
+
+function rounded(value: number | null | undefined, decimals = 0): number | null {
+  return mapPresent(value, (present) => round(present, decimals));
+}
+
+const FEEL_LABELS = new Map([
+  [0, "very_weak"],
+  [25, "weak"],
+  [50, "normal"],
+  [75, "strong"],
+  [100, "very_strong"],
+]);
+
+const BEST_EFFORT_SPLITS = [
+  ["1k", "fastestSplit_1000"],
+  ["1 mile", "fastestSplit_1609"],
+  ["5k", "fastestSplit_5000"],
+  ["10k", "fastestSplit_10000"],
+  ["half marathon", "fastestSplit_21098"],
+  ["marathon", "fastestSplit_42195"],
+] as const;
+
+function bestEfforts(activity: SummarizedActivity): Record<string, string> | null {
+  if (!isFootActivity(activity)) return null;
+  const efforts = BEST_EFFORT_SPLITS.flatMap(([distance, field]) => {
+    const seconds = activity[field];
+    return seconds ? [[distance, formatSeconds(seconds)] as const] : [];
+  });
+  return efforts.length === 0 ? null : Object.fromEntries(efforts);
+}
+
+function runningMetrics(activity: SummarizedActivity) {
+  if (!isFootActivity(activity)) return null;
+  return {
+    grade_adjusted_pace: formatPace(paceSecondsPerKm(activity.avgGradeAdjustedSpeed)),
+    cadence_spm: rounded(activity.averageRunningCadenceInStepsPerMinute),
+    stride_length_m: mapPresent(activity.avgStrideLength, (cm) => round(cm / 100, 2)),
+    ground_contact_ms: rounded(activity.avgGroundContactTime),
+    vertical_oscillation_cm: rounded(activity.avgVerticalOscillation, 1),
+    vertical_ratio_pct: rounded(activity.avgVerticalRatio, 1),
+    avg_power_w: rounded(activity.avgPower),
+    normalized_power_w: rounded(activity.normPower),
+  };
 }
 
 export function hrZoneSeconds(activity: SummarizedActivity): number[] {
@@ -73,6 +121,9 @@ export function activityListItem(activity: SummarizedActivity) {
     avg_hr: activity.averageHR ?? null,
     max_hr: activity.maxHR ?? null,
     calories: activity.calories ?? null,
+    training_load: rounded(activity.activityTrainingLoad, 1),
+    aerobic_te: rounded(activity.aerobicTrainingEffect, 1),
+    anaerobic_te: rounded(activity.anaerobicTrainingEffect, 1),
   };
 }
 
@@ -99,7 +150,24 @@ export function activityView(summary: SummarizedActivity, detail: ActivityDetail
               duration: formatDuration(mapPresent(set.duration, (ms) => ms / 1000)),
             })),
           },
-    summary: metricFields(detail.summaryDTO),
+    event_type: summary.eventType?.typeKey ?? null,
+    personal_record: summary.pr ?? false,
+    training: {
+      load: rounded(summary.activityTrainingLoad, 1),
+      aerobic_te: rounded(summary.aerobicTrainingEffect, 1),
+      anaerobic_te: rounded(summary.anaerobicTrainingEffect, 1),
+      label: summary.trainingEffectLabel ?? null,
+      aerobic_message: summary.aerobicTrainingEffectMessage ?? null,
+      anaerobic_message: summary.anaerobicTrainingEffectMessage ?? null,
+      rpe: mapPresent(detail.summaryDTO.directWorkoutRpe, (rpe) => round(rpe / 10, 1)),
+      feel: mapPresent(detail.summaryDTO.directWorkoutFeel, (feel) => FEEL_LABELS.get(feel) ?? null),
+    },
+    running: runningMetrics(summary),
+    best_efforts: bestEfforts(summary),
+    elevation_gain_m: rounded(summary.elevationGain),
+    elevation_loss_m: rounded(summary.elevationLoss),
+    body_battery_change: summary.differenceBodyBattery ?? null,
+    sweat_loss_ml: rounded(summary.waterEstimated),
     splits: (detail.splitSummaries ?? []).map(metricFields),
   };
 }

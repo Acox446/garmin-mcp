@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 import { weeklyReport } from "../src/reports.js";
-import { activityListItem, hrvView, metricFields } from "../src/views.js";
+import { activityListItem, activityView, hrvView, metricFields } from "../src/views.js";
 
 function activity(overrides: Partial<SummarizedActivity> & Pick<SummarizedActivity, "activityId">): SummarizedActivity {
   return {
@@ -63,7 +63,102 @@ describe("activityListItem", () => {
       avg_hr: 156,
       max_hr: 172,
       calories: 900,
+      training_load: null,
+      aerobic_te: null,
+      anaerobic_te: null,
     });
+  });
+
+  it("adds Garmin's training load and training effect", () => {
+    const item = activityListItem(
+      activity({ activityId: 8, activityTrainingLoad: 134.0098, aerobicTrainingEffect: 3.9000001, anaerobicTrainingEffect: 0 }),
+    );
+    expect(item).toMatchObject({ training_load: 134, aerobic_te: 3.9, anaerobic_te: 0 });
+  });
+});
+
+describe("activityView", () => {
+  const run = activity({
+    activityId: 25310231686,
+    startTimeGMT: "2026-12-06 11:33:10",
+    duration: 4525.7,
+    distance: 13085.74,
+    averageSpeed: 2.891,
+    activityTrainingLoad: 134.0098,
+    aerobicTrainingEffect: 3.9000001,
+    anaerobicTrainingEffect: 0,
+    trainingEffectLabel: "AEROBIC_BASE",
+    aerobicTrainingEffectMessage: "IMPROVING_AEROBIC_ENDURANCE_9",
+    eventType: { typeKey: "uncategorized" },
+    pr: true,
+    elevationGain: 27,
+    elevationLoss: 33,
+    avgGradeAdjustedSpeed: 2.89,
+    averageRunningCadenceInStepsPerMinute: 157.67,
+    avgStrideLength: 109.91,
+    avgGroundContactTime: 283.3,
+    avgVerticalOscillation: 9.83,
+    avgVerticalRatio: 8.95,
+    avgPower: 308,
+    normPower: 310,
+    differenceBodyBattery: -21,
+    waterEstimated: 1256,
+    fastestSplit_1000: 309.96,
+    fastestSplit_1609: 528.56,
+    fastestSplit_5000: 1731.53,
+    fastestSplit_10000: 3503.08,
+    ownerProfileImageUrlSmall: "https://connect.garmin.com/images/avatars/me.png",
+  });
+  const detail = {
+    activityId: 25310231686,
+    activityTypeDTO: { typeKey: "running" },
+    summaryDTO: { startTimeGMT: "2026-12-06T11:33:10.0", directWorkoutRpe: 60, directWorkoutFeel: 25, startLatitude: 40.4 },
+    splitSummaries: [],
+  };
+
+  it("groups training, running metrics and best efforts for a run", () => {
+    const view = activityView(run, detail);
+    expect(view.training).toEqual({
+      load: 134,
+      aerobic_te: 3.9,
+      anaerobic_te: 0,
+      label: "AEROBIC_BASE",
+      aerobic_message: "IMPROVING_AEROBIC_ENDURANCE_9",
+      anaerobic_message: null,
+      rpe: 6,
+      feel: "weak",
+    });
+    expect(view.running).toEqual({
+      grade_adjusted_pace: "5:46/km",
+      cadence_spm: 158,
+      stride_length_m: 1.1,
+      ground_contact_ms: 283,
+      vertical_oscillation_cm: 9.8,
+      vertical_ratio_pct: 9,
+      avg_power_w: 308,
+      normalized_power_w: 310,
+    });
+    expect(view.best_efforts).toEqual({ "1k": "0:05:10", "1 mile": "0:08:49", "5k": "0:28:52", "10k": "0:58:23" });
+    expect(view).toMatchObject({
+      event_type: "uncategorized",
+      personal_record: true,
+      elevation_gain_m: 27,
+      elevation_loss_m: 33,
+      body_battery_change: -21,
+      sweat_loss_ml: 1256,
+    });
+  });
+
+  it("leaves out raw Garmin fields, coordinates and profile images", () => {
+    const text = JSON.stringify(activityView(run, detail));
+    expect(text).not.toMatch(/startLatitude|40\.4|avatars|summaryDTO/);
+    expect(activityView(run, detail)).not.toHaveProperty("summary");
+  });
+
+  it("has no running block or best efforts for a strength session", () => {
+    const strength = activity({ activityId: 3, activityType: { typeKey: "strength_training" }, activityTrainingLoad: 11.7 });
+    const view = activityView(strength, { ...detail, summaryDTO: { startTimeGMT: "2026-12-04T19:05:05.0" } });
+    expect(view).toMatchObject({ running: null, best_efforts: null, training: { load: 11.7, rpe: null, feel: null } });
   });
 });
 

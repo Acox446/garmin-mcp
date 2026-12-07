@@ -62,7 +62,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "List activities",
       description:
-        `Activities that started between two dates (Europe/Madrid): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate and calories. ${FRESHNESS_NOTE}`,
+        `Activities that started between two dates (Europe/Madrid): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -78,7 +78,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get activity",
       description:
-        "Full summary of one activity, including time per heart-rate zone, strength sets/reps when present and Garmin's split summaries.",
+        "One activity in detail: time per heart-rate zone; strength sets/reps; training load, training effect and its label, and your RPE (1-10) and feel when entered in Garmin Connect; for running, walking and hiking also grade-adjusted pace, running dynamics, power and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, whether it was a race or a personal record, and Garmin's split summaries.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
