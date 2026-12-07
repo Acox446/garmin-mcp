@@ -100,7 +100,10 @@ describe("activityView", () => {
     avgVerticalOscillation: 9.83,
     avgVerticalRatio: 8.95,
     avgPower: 308,
+    maxPower: 413,
     normPower: 310,
+    movingDuration: 4522.06,
+    elapsedDuration: 4563.45,
     differenceBodyBattery: -21,
     waterEstimated: 1256,
     fastestSplit_1000: 309.96,
@@ -118,10 +121,8 @@ describe("activityView", () => {
 
   it("groups training, running metrics and best efforts for a run", () => {
     const view = activityView(run, detail);
+    expect(view).toMatchObject({ training_load: 134, aerobic_te: 3.9, anaerobic_te: 0 });
     expect(view.training).toEqual({
-      load: 134,
-      aerobic_te: 3.9,
-      anaerobic_te: 0,
       label: "AEROBIC_BASE",
       aerobic_message: "IMPROVING_AEROBIC_ENDURANCE_9",
       anaerobic_message: null,
@@ -135,13 +136,15 @@ describe("activityView", () => {
       ground_contact_ms: 283,
       vertical_oscillation_cm: 9.8,
       vertical_ratio_pct: 9,
-      avg_power_w: 308,
-      normalized_power_w: 310,
     });
+    expect(view.power).toEqual({ avg_w: 308, max_w: 413, normalized_w: 310 });
     expect(view.best_efforts).toEqual({ "1k": "0:05:10", "1 mile": "0:08:49", "5k": "0:28:52", "10k": "0:58:23" });
     expect(view).toMatchObject({
       event_type: "uncategorized",
-      personal_record: true,
+      set_personal_record: true,
+      moving_duration: "1:15:22",
+      elapsed_duration: "1:16:03",
+      avg_speed_kmh: null,
       elevation_gain_m: 27,
       elevation_loss_m: 33,
       body_battery_change: -21,
@@ -158,7 +161,26 @@ describe("activityView", () => {
   it("has no running block or best efforts for a strength session", () => {
     const strength = activity({ activityId: 3, activityType: { typeKey: "strength_training" }, activityTrainingLoad: 11.7 });
     const view = activityView(strength, { ...detail, summaryDTO: { startTimeGMT: "2026-12-04T19:05:05.0" } });
-    expect(view).toMatchObject({ running: null, best_efforts: null, training: { load: 11.7, rpe: null, feel: null } });
+    expect(view).toMatchObject({
+      running: null,
+      best_efforts: null,
+      power: null,
+      set_personal_record: null,
+      training_load: 11.7,
+      training: { rpe: null, feel: null },
+    });
+  });
+
+  it("gives speed in km/h and power for a ride", () => {
+    const ride = activity({
+      activityId: 4,
+      activityType: { typeKey: "road_biking" },
+      distance: 40000,
+      averageSpeed: 7.5,
+      avgPower: 190,
+    });
+    const view = activityView(ride, { ...detail, summaryDTO: { startTimeGMT: "2026-12-04T09:00:00.0" } });
+    expect(view).toMatchObject({ avg_pace: null, avg_speed_kmh: 27, power: { avg_w: 190, max_w: null } });
   });
 });
 
@@ -313,8 +335,19 @@ describe("sleepView", () => {
       breathing_per_min: null,
       sleep_need_min: null,
       next_night_sleep_need_min: null,
-      score_factors: {},
+      score_factors: null,
     });
+  });
+
+  it("treats Garmin's NONE placeholder as no value", () => {
+    const view = sleepView({
+      calendarDate: "2026-12-01",
+      sleepScoreFeedback: "NONE",
+      sleepNeed: { actual: 480, feedback: "NONE" },
+    });
+    expect(view).toMatchObject({ score_feedback: null, sleep_need_feedback: null });
+    const [hrv] = hrvView([{ calendarDate: "2026-12-01", status: "NONE", feedbackPhrase: "NONE" }], ["2026-12-01"]);
+    expect(hrv).toMatchObject({ status: null, garmin_feedback: null });
   });
 });
 
@@ -327,6 +360,7 @@ describe("dailySummaryView", () => {
       maxLevel: 88,
       qualifier: "calm",
       restDurationInMillis: 49_140_000,
+      uncategorizedDurationInMillis: 8_640_000,
       lowStressDurationInMillis: 10_380_000,
       mediumStressDurationInMillis: 4_380_000,
       highStressDurationInMillis: 1_080_000,
@@ -363,7 +397,7 @@ describe("dailySummaryView", () => {
   it("adds breathing, stress minutes per band, calories and Body Battery events", () => {
     expect(dailySummaryView(day)).toMatchObject({
       breathing_per_min: { avg: 14, min: 6, max: 24 },
-      stress_minutes: { rest: 819, low: 173, medium: 73, high: 18, activity: 211 },
+      stress_minutes: { rest: 819, low: 173, medium: 73, high: 18, activity: 211, uncategorized: 144 },
       body_battery_latest: 42,
       body_battery_events: [
         { type: "SLEEP", start: "2026-12-06T00:51:49+01:00", duration_min: 534, impact: 65, feedback: null },

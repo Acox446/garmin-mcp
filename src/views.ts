@@ -55,6 +55,10 @@ function activityPace(activity: SummarizedActivity): string | null {
   return formatPace(paceSecondsPerKm(activity.averageSpeed));
 }
 
+function garminText(value: string | null | undefined): string | null {
+  return value === undefined || value === null || value === "NONE" ? null : value;
+}
+
 function rounded(value: number | null | undefined, decimals = 0): number | null {
   return mapPresent(value, (present) => round(present, decimals));
 }
@@ -94,9 +98,20 @@ function runningMetrics(activity: SummarizedActivity) {
     ground_contact_ms: rounded(activity.avgGroundContactTime),
     vertical_oscillation_cm: rounded(activity.avgVerticalOscillation, 1),
     vertical_ratio_pct: rounded(activity.avgVerticalRatio, 1),
-    avg_power_w: rounded(activity.avgPower),
-    normalized_power_w: rounded(activity.normPower),
   };
+}
+
+function powerMetrics(activity: SummarizedActivity) {
+  return mapPresent(activity.avgPower, (avg) => ({
+    avg_w: round(avg),
+    max_w: rounded(activity.maxPower),
+    normalized_w: rounded(activity.normPower),
+  }));
+}
+
+function speedKmh(activity: SummarizedActivity): number | null {
+  if (!activity.distance || isFootActivity(activity)) return null;
+  return rounded(mapPresent(activity.averageSpeed, (speed) => speed * 3.6), 1);
 }
 
 export function hrZoneSeconds(activity: SummarizedActivity): number[] {
@@ -151,19 +166,20 @@ export function activityView(summary: SummarizedActivity, detail: ActivityDetail
               duration: formatDuration(mapPresent(set.duration, (ms) => ms / 1000)),
             })),
           },
+    moving_duration: formatDuration(summary.movingDuration),
+    elapsed_duration: formatDuration(summary.elapsedDuration),
+    avg_speed_kmh: speedKmh(summary),
     event_type: summary.eventType?.typeKey ?? null,
-    personal_record: summary.pr ?? false,
+    set_personal_record: summary.pr ?? null,
     training: {
-      load: rounded(summary.activityTrainingLoad, 1),
-      aerobic_te: rounded(summary.aerobicTrainingEffect, 1),
-      anaerobic_te: rounded(summary.anaerobicTrainingEffect, 1),
-      label: summary.trainingEffectLabel ?? null,
-      aerobic_message: summary.aerobicTrainingEffectMessage ?? null,
-      anaerobic_message: summary.anaerobicTrainingEffectMessage ?? null,
+      label: garminText(summary.trainingEffectLabel),
+      aerobic_message: garminText(summary.aerobicTrainingEffectMessage),
+      anaerobic_message: garminText(summary.anaerobicTrainingEffectMessage),
       rpe: mapPresent(detail.summaryDTO.directWorkoutRpe, (rpe) => round(rpe / 10, 1)),
       feel: mapPresent(detail.summaryDTO.directWorkoutFeel, (feel) => FEEL_LABELS.get(feel) ?? null),
     },
     running: runningMetrics(summary),
+    power: powerMetrics(summary),
     best_efforts: bestEfforts(summary),
     elevation_gain_m: rounded(summary.elevationGain),
     elevation_loss_m: rounded(summary.elevationLoss),
@@ -184,7 +200,7 @@ export function sleepView(night: DailySleep) {
     awake_s: night.awakeSleepSeconds ?? null,
     score: night.sleepScores?.["overall"]?.value ?? null,
     score_quality: night.sleepScores?.["overall"]?.qualifierKey ?? null,
-    score_feedback: night.sleepScoreFeedback ?? null,
+    score_feedback: garminText(night.sleepScoreFeedback),
     score_factors: sleepScoreFactors(night),
     sleep_start: mapPresent(night.sleepStartTimestampGMT, madridDateTime),
     sleep_end: mapPresent(night.sleepEndTimestampGMT, madridDateTime),
@@ -198,7 +214,7 @@ export function sleepView(night: DailySleep) {
     awake_count: night.awakeCount ?? null,
     nap_s: night.napTimeSeconds ?? null,
     sleep_need_min: night.sleepNeed?.actual ?? null,
-    sleep_need_feedback: night.sleepNeed?.feedback ?? null,
+    sleep_need_feedback: garminText(night.sleepNeed?.feedback),
     next_night_sleep_need_min: night.nextSleepNeed?.actual ?? null,
   };
 }
@@ -207,12 +223,11 @@ function snakeCase(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
 
-function sleepScoreFactors(night: DailySleep): Record<string, string | null> {
-  return Object.fromEntries(
-    Object.entries(night.sleepScores ?? {})
-      .filter(([factor]) => factor !== "overall")
-      .map(([factor, score]) => [snakeCase(factor), score.qualifierKey ?? null]),
-  );
+function sleepScoreFactors(night: DailySleep): Record<string, string | null> | null {
+  const factors = Object.entries(night.sleepScores ?? {})
+    .filter(([factor]) => factor !== "overall")
+    .map(([factor, score]) => [snakeCase(factor), garminText(score.qualifierKey)] as const);
+  return factors.length === 0 ? null : Object.fromEntries(factors);
 }
 
 export function dailySummaryView(day: DailySummary) {
@@ -256,6 +271,7 @@ function stressMinutes(stress: NonNullable<DailySummary["stress"]>) {
     medium: minutes(stress.mediumStressDurationInMillis),
     high: minutes(stress.highStressDurationInMillis),
     activity: minutes(stress.activityDurationInMillis),
+    uncategorized: minutes(stress.uncategorizedDurationInMillis),
   };
 }
 
@@ -265,7 +281,7 @@ function bodyBatteryEventView(event: BodyBatteryEvent) {
     start: mapPresent(event.eventStartTimeGmt, (gmt) => madridDateTime(parseGarminGmt(gmt))),
     duration_min: minutes(event.durationInMillis),
     impact: event.bodyBatteryImpact ?? null,
-    feedback: event.shortFeedback === "NONE" ? null : (event.shortFeedback ?? null),
+    feedback: garminText(event.shortFeedback),
   };
 }
 
@@ -282,8 +298,8 @@ export function hrvView(nights: HrvSummary[], dates: string[]) {
       last_night_avg_ms: night?.lastNightAvg ?? null,
       last_night_5min_high_ms: night?.lastNight5MinHigh ?? null,
       garmin_weekly_avg_ms: night?.weeklyAvg ?? null,
-      status: night?.status ?? null,
-      garmin_feedback: night?.feedbackPhrase ?? null,
+      status: garminText(night?.status),
+      garmin_feedback: garminText(night?.feedbackPhrase),
       garmin_baseline: mapPresent(night?.baseline, (baseline) => ({
         low_below_ms: baseline.lowUpper ?? null,
         balanced_from_ms: baseline.balancedLow ?? null,

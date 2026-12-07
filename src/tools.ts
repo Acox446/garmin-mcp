@@ -78,7 +78,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get activity",
       description:
-        "One activity in detail: time per heart-rate zone; strength sets/reps; training load, training effect and its label, and your RPE (1-10) and feel when entered in Garmin Connect; for running, walking and hiking also grade-adjusted pace, running dynamics, power and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, whether it was a race or a personal record, and Garmin's split summaries.",
+        "One activity in detail: moving and elapsed time; time per heart-rate zone; strength sets/reps; training load, training effect and its label, and the RPE (1-10) and feel entered in Garmin Connect; power when recorded; average speed in km/h for non-foot sports; for running, walking and hiking also grade-adjusted pace, running dynamics and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, event type (race or not), set_personal_record (true when the activity set at least one Garmin personal record; which one is not available), and Garmin's split summaries.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
@@ -104,7 +104,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_sleep",
     {
       title: "Get sleep",
-      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in Europe/Madrid, breathing rate, sleep stress, average heart rate, awakenings, naps, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in Europe/Madrid, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -124,7 +124,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get HRV",
       description:
-        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline (weekly average below low_below_ms is LOW; balanced_from_ms to balanced_to_ms is BALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline for the weekly average (below low_below_ms is LOW; from balanced_from_ms to balanced_to_ms is BALANCED; between low_below_ms and balanced_from_ms, or above balanced_to_ms, is UNBALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -144,7 +144,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_daily_summary",
     {
       title: "Get daily summary",
-      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity/uncategorized); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },

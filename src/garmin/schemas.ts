@@ -40,7 +40,7 @@ export const summarizedActivitySchema = z.looseObject({
   trainingEffectLabel: z.string().nullish(),
   aerobicTrainingEffectMessage: z.string().nullish(),
   anaerobicTrainingEffectMessage: z.string().nullish(),
-  eventType: z.looseObject({ typeKey: z.string() }).nullish(),
+  eventType: z.looseObject({ typeKey: z.string().nullish() }).nullish(),
   pr: z.boolean().nullish(),
   elevationGain: num,
   elevationLoss: num,
@@ -51,6 +51,7 @@ export const summarizedActivitySchema = z.looseObject({
   avgVerticalOscillation: num,
   avgVerticalRatio: num,
   avgPower: num,
+  maxPower: num,
   normPower: num,
   differenceBodyBattery: num,
   waterEstimated: num,
@@ -138,6 +139,7 @@ export const dailySummarySchema = z.looseObject({
       mediumStressDurationInMillis: num,
       highStressDurationInMillis: num,
       activityDurationInMillis: num,
+      uncategorizedDurationInMillis: num,
     })
     .nullish(),
   bodyBattery: z
