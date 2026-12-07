@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 import { weeklyReport } from "../src/reports.js";
-import { activityListItem, activityView, hrvView, metricFields } from "../src/views.js";
+import { activityListItem, activityView, hrvView, metricFields, sleepView } from "../src/views.js";
 
 function activity(overrides: Partial<SummarizedActivity> & Pick<SummarizedActivity, "activityId">): SummarizedActivity {
   return {
@@ -254,6 +254,66 @@ describe("weeklyReport", () => {
       change_pct: 15.4,
       nights_this_week: 2,
       nights_previous_4_weeks: 2,
+    });
+  });
+});
+
+describe("sleepView", () => {
+  const night = {
+    calendarDate: "2026-12-07",
+    sleepTimeSeconds: 27660,
+    deepSleepSeconds: 6420,
+    lightSleepSeconds: 16440,
+    remSleepSeconds: 4800,
+    awakeSleepSeconds: 540,
+    sleepStartTimestampGMT: Date.parse("2026-12-06T22:55:58Z"),
+    sleepEndTimestampGMT: Date.parse("2026-12-07T06:45:58Z"),
+    napTimeSeconds: 0,
+    averageRespirationValue: 14,
+    lowestRespirationValue: 10,
+    highestRespirationValue: 19,
+    awakeCount: 1,
+    avgSleepStress: 12,
+    avgHeartRate: 54,
+    sleepScoreFeedback: "POSITIVE_LONG_AND_DEEP",
+    sleepScores: {
+      overall: { value: 89, qualifierKey: "GOOD" },
+      totalDuration: { qualifierKey: "EXCELLENT" },
+      remPercentage: { value: 17, qualifierKey: "FAIR" },
+      deepPercentage: { value: 23, qualifierKey: "EXCELLENT" },
+    },
+    sleepNeed: { baseline: 480, actual: 480, feedback: "NO_CHANGE_BALANCED", deviceId: 1234567890 },
+    nextSleepNeed: { baseline: 480, actual: 460, feedback: "DECREASED" },
+  };
+
+  it("adds breathing, sleep stress, heart rate, Garmin's sleep need and score factors", () => {
+    expect(sleepView(night)).toMatchObject({
+      score: 89,
+      score_quality: "GOOD",
+      score_feedback: "POSITIVE_LONG_AND_DEEP",
+      score_factors: { total_duration: "EXCELLENT", rem_percentage: "FAIR", deep_percentage: "EXCELLENT" },
+      breathing_per_min: { avg: 14, min: 10, max: 19 },
+      avg_sleep_stress: 12,
+      avg_hr: 54,
+      awake_count: 1,
+      nap_s: 0,
+      sleep_need_min: 480,
+      sleep_need_feedback: "NO_CHANGE_BALANCED",
+      next_night_sleep_need_min: 460,
+    });
+  });
+
+  it("leaves device identifiers out", () => {
+    expect(JSON.stringify(sleepView(night))).not.toContain("1234567890");
+  });
+
+  it("uses nulls when Garmin has no sleep need or breathing data for the night", () => {
+    const bare = sleepView({ calendarDate: "2026-12-01", sleepTimeSeconds: 25000 });
+    expect(bare).toMatchObject({
+      breathing_per_min: null,
+      sleep_need_min: null,
+      next_night_sleep_need_min: null,
+      score_factors: {},
     });
   });
 });

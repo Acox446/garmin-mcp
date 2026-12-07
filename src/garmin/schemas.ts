@@ -71,6 +71,8 @@ export const activityDetailSchema = z.looseObject({
 });
 export type ActivityDetail = z.infer<typeof activityDetailSchema>;
 
+const sleepNeedSchema = z.looseObject({ baseline: num, actual: num, feedback: z.string().nullish() });
+
 export const sleepResponseSchema = z.looseObject({
   calendarDate: z.string().nullable(),
   sleepTimeSeconds: num,
@@ -81,6 +83,16 @@ export const sleepResponseSchema = z.looseObject({
   sleepStartTimestampGMT: num,
   sleepEndTimestampGMT: num,
   sleepScores: z.record(z.string(), z.looseObject({ value: num, qualifierKey: z.string().nullish() })).nullish(),
+  sleepScoreFeedback: z.string().nullish(),
+  napTimeSeconds: num,
+  averageRespirationValue: num,
+  lowestRespirationValue: num,
+  highestRespirationValue: num,
+  awakeCount: num,
+  avgSleepStress: num,
+  avgHeartRate: num,
+  sleepNeed: sleepNeedSchema.nullish(),
+  nextSleepNeed: sleepNeedSchema.nullish(),
 });
 export const dailySleepSchema = sleepResponseSchema.extend({ calendarDate: z.string() });
 export type DailySleep = z.infer<typeof dailySleepSchema>;

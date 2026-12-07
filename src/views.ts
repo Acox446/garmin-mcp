@@ -183,9 +183,35 @@ export function sleepView(night: DailySleep) {
     awake_s: night.awakeSleepSeconds ?? null,
     score: night.sleepScores?.["overall"]?.value ?? null,
     score_quality: night.sleepScores?.["overall"]?.qualifierKey ?? null,
+    score_feedback: night.sleepScoreFeedback ?? null,
+    score_factors: sleepScoreFactors(night),
     sleep_start: mapPresent(night.sleepStartTimestampGMT, madridDateTime),
     sleep_end: mapPresent(night.sleepEndTimestampGMT, madridDateTime),
+    breathing_per_min: mapPresent(night.averageRespirationValue, (avg) => ({
+      avg,
+      min: night.lowestRespirationValue ?? null,
+      max: night.highestRespirationValue ?? null,
+    })),
+    avg_sleep_stress: night.avgSleepStress ?? null,
+    avg_hr: night.avgHeartRate ?? null,
+    awake_count: night.awakeCount ?? null,
+    nap_s: night.napTimeSeconds ?? null,
+    sleep_need_min: night.sleepNeed?.actual ?? null,
+    sleep_need_feedback: night.sleepNeed?.feedback ?? null,
+    next_night_sleep_need_min: night.nextSleepNeed?.actual ?? null,
   };
+}
+
+function snakeCase(key: string): string {
+  return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+function sleepScoreFactors(night: DailySleep): Record<string, string | null> {
+  return Object.fromEntries(
+    Object.entries(night.sleepScores ?? {})
+      .filter(([factor]) => factor !== "overall")
+      .map(([factor, score]) => [snakeCase(factor), score.qualifierKey ?? null]),
+  );
 }
 
 export function dailySummaryView(day: DailySummary) {

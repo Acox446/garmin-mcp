@@ -104,7 +104,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_sleep",
     {
       title: "Get sleep",
-      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score, and sleep start/end in Europe/Madrid. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in Europe/Madrid, breathing rate, sleep stress, average heart rate, awakenings, naps, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
