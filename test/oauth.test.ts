@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { Client, StreamableHTTPClientTransport, type VersionNegotiationOptions } from "@modelcontextprotocol/client";
 import pkceChallenge from "pkce-challenge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
@@ -317,6 +318,45 @@ describe("authorization code flow", () => {
   it("rejects a GitHub callback with an unknown state", async () => {
     const response = await fetch(`${base}/oauth/github/callback?state=forged&code=x`, { redirect: "manual" });
     expect(response.status).toBe(400);
+  });
+});
+
+async function signedInAccessToken(): Promise<string> {
+  const clientId = await registeredClientId();
+  const { code_verifier, code_challenge } = await pkceChallenge();
+  const code = (await authorizeAs(OWNER, clientId, code_challenge)).searchParams.get("code") ?? "";
+  const issued = await token({
+    grant_type: "authorization_code",
+    client_id: clientId,
+    code,
+    code_verifier,
+    redirect_uri: CLAUDE_CALLBACK,
+  });
+  return String((await json(issued))["access_token"]);
+}
+
+async function connectMcp(mode: NonNullable<VersionNegotiationOptions["mode"]>): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(`${base}/mcp`), {
+    requestInit: { headers: { Authorization: `Bearer ${await signedInAccessToken()}` } },
+  });
+  const client = new Client({ name: "test", version: "1" }, { versionNegotiation: { mode } });
+  await client.connect(transport);
+  return client;
+}
+
+describe("MCP protocol versions", () => {
+  it("serves clients on the 2026-07-28 protocol, as claude.ai now connects", async () => {
+    const client = await connectMcp({ pin: "2026-07-28" });
+    expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+    expect((await client.listTools()).tools).toHaveLength(9);
+    await client.close();
+  });
+
+  it("still serves clients that start with initialize", async () => {
+    const client = await connectMcp("legacy");
+    expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
+    expect((await client.listTools()).tools).toHaveLength(9);
+    await client.close();
   });
 });
 

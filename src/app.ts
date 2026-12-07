@@ -1,8 +1,11 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
-import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
-import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  createMcpExpressApp,
+  getOAuthProtectedResourceMetadataUrl,
+  requireBearerAuth,
+} from "@modelcontextprotocol/express";
+import { toNodeHandler } from "@modelcontextprotocol/node";
+import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
+import { mcpAuthRouter } from "@modelcontextprotocol/server-legacy/auth";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { CONSENT_PATH } from "./auth/consent-page.js";
 import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
@@ -21,14 +24,6 @@ function logRequests(req: Request, res: Response, next: NextFunction): void {
     console.log(`${new Date().toISOString()} ${method} ${path} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
-}
-
-function methodNotAllowed(_req: Request, res: Response): void {
-  res.status(405).set("Allow", "POST").json({
-    jsonrpc: "2.0",
-    error: { code: -32000, message: "Method not allowed" },
-    id: null,
-  });
 }
 
 function clientErrorStatus(error: unknown): number | undefined {
@@ -51,16 +46,16 @@ function handleError(error: unknown, req: Request, res: Response, next: NextFunc
   res.status(500).json({ error: "internal_error" });
 }
 
-async function handleMcp(data: GarminData, req: Request, res: Response): Promise<void> {
-  const server = new McpServer({ name: "garmin", version: "0.1.0" });
-  registerTools(server, data);
-  const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-  res.on("close", () => {
-    void transport.close();
-    void server.close();
-  });
-  await server.connect(transport);
-  await transport.handleRequest(req, res, req.body);
+function mcpHandler(data: GarminData) {
+  const handler = createMcpHandler(
+    () => {
+      const server = new McpServer({ name: "garmin", version: "0.1.0" });
+      registerTools(server, data);
+      return server;
+    },
+    { responseMode: "json" },
+  );
+  return toNodeHandler(handler);
 }
 
 function browserSecret(req: Request): string | undefined {
@@ -141,11 +136,10 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
       expectedResource: mcpUrl,
     }),
   );
-  app.post(MCP_PATH, (req, res, next) => {
-    handleMcp(data, req, res).catch(next);
+  const mcp = mcpHandler(data);
+  app.all(MCP_PATH, (req, res, next) => {
+    mcp(req, res, req.body).catch(next);
   });
-  app.get(MCP_PATH, methodNotAllowed);
-  app.delete(MCP_PATH, methodNotAllowed);
   app.use(handleError);
   return app;
 }

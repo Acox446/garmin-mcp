@@ -1,5 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
@@ -16,12 +15,12 @@ import {
 
 const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
-const dateRange = {
+const dateRange = z.object({
   start_date: isoDate.describe("First day, inclusive, YYYY-MM-DD in Europe/Madrid"),
   end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid; at most 92 days after start_date"),
-};
+});
 
-const activityId = { id: z.number().int().positive().describe("Garmin activity ID from list_activities") };
+const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
 
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
@@ -191,7 +190,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
       title: "Get weekly report",
       description:
         "Seven days starting at week_start: running km, run count, longest run (duration, average HR), time per HR zone across all activities, average sleep, average resting HR, and the week's average HRV compared with the previous 4 weeks.",
-      inputSchema: { week_start: isoDate.describe("First day of the week, YYYY-MM-DD (usually a Monday)") },
+      inputSchema: z.object({ week_start: isoDate.describe("First day of the week, YYYY-MM-DD (usually a Monday)") }),
       annotations: READ_ONLY,
     },
     async ({ week_start }) => {

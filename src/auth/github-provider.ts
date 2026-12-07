@@ -1,22 +1,24 @@
 import { randomUUID } from "node:crypto";
-import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
+import {
+  OAuthError,
+  OAuthErrorCode,
+  type AuthInfo,
+  type OAuthClientInformationFull,
+  type OAuthTokenRevocationRequest,
+  type OAuthTokens,
+} from "@modelcontextprotocol/server";
 import {
   AccessDeniedError,
   InvalidClientMetadataError,
   InvalidGrantError,
   InvalidTargetError,
-  InvalidTokenError,
   ServerError,
-  type OAuthError,
-} from "@modelcontextprotocol/sdk/server/auth/errors.js";
+  type AuthorizationParams,
+  type OAuthError as AuthorizationServerError,
+  type OAuthRegisteredClientsStore,
+  type OAuthServerProvider,
+} from "@modelcontextprotocol/server-legacy/auth";
 import type { GithubUser } from "./github.js";
-import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
-import type {
-  OAuthClientInformationFull,
-  OAuthTokenRevocationRequest,
-  OAuthTokens,
-} from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { Response } from "express";
 import pkceChallenge, { generateChallenge } from "pkce-challenge";
 import { CONSENT_PAGE_CSP, consentPage } from "./consent-page.js";
@@ -43,7 +45,7 @@ function clientRedirect(pending: PendingAuthorization, params: Record<string, st
   return redirect;
 }
 
-function errorRedirect(pending: PendingAuthorization, error: OAuthError): URL {
+function errorRedirect(pending: PendingAuthorization, error: AuthorizationServerError): URL {
   return clientRedirect(pending, { error: error.errorCode, error_description: error.message });
 }
 
@@ -208,9 +210,9 @@ export class GithubOAuthProvider implements OAuthServerProvider {
 
   verifyAccessToken(token: string): Promise<AuthInfo> {
     const stored = this.options.store.token(token, "access", Date.now());
-    if (stored === undefined) throw new InvalidTokenError("Invalid or expired access token");
+    if (stored === undefined) throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid or expired access token");
     if (stored.grant.githubUserId !== this.options.allowedGithubUserId) {
-      throw new InvalidTokenError("Token owner is no longer allowed");
+      throw new OAuthError(OAuthErrorCode.InvalidToken, "Token owner is no longer allowed");
     }
     return Promise.resolve({
       token,
