@@ -1,0 +1,29 @@
+import { createApp, GITHUB_CALLBACK_PATH, MCP_PATH } from "./app.js";
+import { GithubOAuth } from "./auth/github.js";
+import { GithubOAuthProvider } from "./auth/github-provider.js";
+import { OAuthStore } from "./auth/oauth-store.js";
+import { databasePath, serverConfig } from "./config.js";
+import { GarminData } from "./data.js";
+import { openDatabase } from "./db.js";
+import { GarminClient } from "./garmin/client.js";
+import { readKeychainSecret } from "./keychain.js";
+import { Store } from "./store.js";
+
+const config = serverConfig();
+const db = openDatabase(databasePath());
+const data = new GarminData(new Store(db), new GarminClient(() => readKeychainSecret("garmin-api-key")));
+const github = new GithubOAuth(
+  await readKeychainSecret("github-client-id"),
+  await readKeychainSecret("github-client-secret"),
+  new URL(GITHUB_CALLBACK_PATH, config.publicUrl),
+);
+const provider = new GithubOAuthProvider({
+  store: new OAuthStore(db),
+  github,
+  allowedGithubUserId: config.allowedGithubUserId,
+  resourceUrl: new URL(MCP_PATH, config.publicUrl),
+});
+
+createApp(config, data, provider).listen(config.port, "127.0.0.1", () => {
+  console.log(`${new Date().toISOString()} Garmin MCP listening on http://127.0.0.1:${String(config.port)}`);
+});
