@@ -1,4 +1,12 @@
-import { addDays, madridDateOfGarminGmt, splitDateRange, todayInMadrid, type DateRange } from "./dates.js";
+import {
+  addDays,
+  madridDateOfGarminGmt,
+  madridDateTime,
+  parseGarminGmt,
+  splitDateRange,
+  todayInMadrid,
+  type DateRange,
+} from "./dates.js";
 import { fitFromZip, parseLaps, type Lap } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
@@ -52,6 +60,17 @@ export class GarminData {
     if (clamped === null) return [];
     await this.#refresh(kind, clamped, force, (chunk) => this.#fetchDaily(kind, chunk));
     return this.store.dailyBetween(kind, clamped);
+  }
+
+  async watchDataThrough(): Promise<string | null> {
+    const today = todayInMadrid();
+    const days = await this.daily("daily_summary", { start: addDays(today, -1), end: today });
+    const latest = days
+      .map((day) => day.wellnessChronology?.endTimestampGmt)
+      .filter((end): end is string => typeof end === "string")
+      .map(parseGarminGmt)
+      .reduce((max, end) => Math.max(max, end), 0);
+    return latest === 0 ? null : madridDateTime(latest);
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {

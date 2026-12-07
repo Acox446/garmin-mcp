@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
-import { addDays, eachDate, isIsoDate, type DateRange } from "./dates.js";
+import { addDays, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -43,17 +43,34 @@ function toRange({ start_date, end_date }: { start_date: string; end_date: strin
   return range;
 }
 
+const FRESHNESS_NOTE =
+  "When the range reaches yesterday or today, watch_data_through says up to when the watch has uploaded data; a recent day missing before that time has no data, one after it may not be synced yet.";
+
+async function freshness(data: GarminData, range: DateRange): Promise<{ watch_data_through?: string | null }> {
+  if (range.end < addDays(todayInMadrid(), -1)) return {};
+  return { watch_data_through: await data.watchDataThrough() };
+}
+
+function missingDates(range: DateRange, present: Set<string>): string[] {
+  const today = todayInMadrid();
+  return eachDate(range).filter((date) => date <= today && !present.has(date));
+}
+
 export function registerTools(server: McpServer, data: GarminData): void {
   server.registerTool(
     "list_activities",
     {
       title: "List activities",
       description:
-        "Activities that started between two dates (Europe/Madrid): id, local date/time, type, duration, distance, average pace, average/max heart rate and calories.",
+        `Activities that started between two dates (Europe/Madrid): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate and calories. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
-    async (args) => json((await data.activities(toRange(args))).map(activityListItem)),
+    async (args) => {
+      const range = toRange(args);
+      const activities = (await data.activities(range)).map(activityListItem);
+      return json({ ...(await freshness(data, range)), activities });
+    },
   );
 
   server.registerTool(
@@ -87,11 +104,19 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_sleep",
     {
       title: "Get sleep",
-      description: "Per night: total, deep, light, REM and awake time, sleep score, and sleep start/end in Europe/Madrid.",
+      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score, and sleep start/end in Europe/Madrid. missing_dates lists requested nights with no record. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
-    async (args) => json((await data.daily("sleep", toRange(args))).map(sleepView)),
+    async (args) => {
+      const range = toRange(args);
+      const nights = await data.daily("sleep", range);
+      return json({
+        ...(await freshness(data, range)),
+        missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
+        days: nights.map(sleepView),
+      });
+    },
   );
 
   server.registerTool(
@@ -99,7 +124,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get HRV",
       description:
-        "Nightly average HRV (ms) per night, Garmin's HRV status and weekly average, plus a computed rolling mean over the 7 nights ending on each date.",
+        `Nightly average HRV (ms) per night, Garmin's HRV status and weekly average, plus a computed rolling mean over the 7 nights ending on each date. missing_dates lists requested nights with no record. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -107,7 +132,11 @@ export function registerTools(server: McpServer, data: GarminData): void {
       const range = toRange(args);
       const nights = await data.daily("hrv", { start: addDays(range.start, -6), end: range.end });
       const withLeadIn = eachDate({ start: addDays(range.start, -6), end: range.end });
-      return json(hrvView(nights, withLeadIn).slice(6));
+      return json({
+        ...(await freshness(data, range)),
+        missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
+        days: hrvView(nights, withLeadIn).slice(6),
+      });
     },
   );
 
@@ -115,22 +144,34 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_daily_summary",
     {
       title: "Get daily summary",
-      description: "Per day: resting heart rate, stress, Body Battery, steps and intensity minutes.",
+      description: `Per day: resting heart rate, stress, Body Battery, steps and intensity minutes. missing_dates lists requested days with no record. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
-    async (args) => json((await data.daily("daily_summary", toRange(args))).map(dailySummaryView)),
+    async (args) => {
+      const range = toRange(args);
+      const days = await data.daily("daily_summary", range);
+      return json({
+        ...(await freshness(data, range)),
+        missing_dates: missingDates(range, new Set(days.map((day) => day.calendarDate))),
+        days: days.map(dailySummaryView),
+      });
+    },
   );
 
   server.registerTool(
     "get_vo2max",
     {
       title: "Get VO2 max",
-      description: "Daily VO2 max estimates (running/generic and cycling) for days where Garmin recorded one.",
+      description: `Daily VO2 max estimates (running/generic and cycling) for days where Garmin recorded one; Garmin updates it only after some activities, so most days have none. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
-    async (args) => json((await data.daily("vo2max", toRange(args))).map(vo2maxView)),
+    async (args) => {
+      const range = toRange(args);
+      const days = (await data.daily("vo2max", range)).map(vo2maxView);
+      return json({ ...(await freshness(data, range)), days });
+    },
   );
 
   server.registerTool(

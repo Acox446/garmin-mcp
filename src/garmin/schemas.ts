@@ -85,6 +85,7 @@ export const dailySummarySchema = z.looseObject({
     .nullish(),
   movement: z.looseObject({ steps: valueSchema.nullish() }).nullish(),
   intensityMinutes: z.looseObject({ moderate: num, vigorous: num, goal: num }).nullish(),
+  wellnessChronology: z.looseObject({ endTimestampGmt: z.string().nullish() }).nullish(),
 });
 export type DailySummary = z.infer<typeof dailySummarySchema>;
 
