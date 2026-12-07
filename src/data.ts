@@ -1,4 +1,12 @@
-import { addDays, madridDateOfGarminGmt, splitDateRange, todayInMadrid, type DateRange } from "./dates.js";
+import {
+  addDays,
+  madridDateOfGarminGmt,
+  madridDateTime,
+  parseGarminGmt,
+  splitDateRange,
+  todayInMadrid,
+  type DateRange,
+} from "./dates.js";
 import { fitFromZip, parseLaps, type Lap } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
@@ -31,10 +39,15 @@ export class GarminData {
   async activity(id: number): Promise<ActivityWithDetail> {
     const stored = this.store.activity(id);
     if (stored === undefined) return this.#fetchActivitySummary(id);
-    if (stored.detail !== null) return { ...stored, detail: stored.detail };
-    const detail = await this.client.activity(id);
-    this.store.setActivityDetail(id, detail);
-    return { ...stored, detail };
+    const cached = this.store.finalDetail(id);
+    if (cached !== undefined) return { ...stored, detail: cached };
+    const date = madridDateOfGarminGmt(stored.summary.startTimeGMT);
+    const fetchedAt = Date.now();
+    const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
+    this.store.setActivityDetail(id, detail, fetchedAt);
+    const refreshed = this.store.activity(id);
+    if (refreshed === undefined) throw new Error(`Activity ${String(id)} is no longer in Garmin Connect`);
+    return { ...refreshed, detail };
   }
 
   async laps(id: number): Promise<Lap[]> {
@@ -52,6 +65,13 @@ export class GarminData {
     return this.store.dailyBetween(kind, clamped);
   }
 
+  async watchDataThrough(): Promise<string | null> {
+    const today = todayInMadrid();
+    const [summary] = await this.daily("daily_summary", { start: today, end: today });
+    const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
+    return uploadedThrough ? madridDateTime(parseGarminGmt(uploadedThrough)) : null;
+  }
+
   heartRateZones(): Promise<HeartRateZones[]> {
     return this.client.heartRateZones();
   }
@@ -61,12 +81,13 @@ export class GarminData {
   }
 
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
+    const fetchedAt = Date.now();
     const detail = await this.client.activity(id);
     const date = madridDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
     if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);
-    this.store.setActivityDetail(id, detail);
+    this.store.setActivityDetail(id, detail, fetchedAt);
     return { ...stored, detail };
   }
 

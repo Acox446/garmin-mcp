@@ -38,11 +38,11 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 ## Tools
 
-All tools are read-only and return JSON. Dates are `YYYY-MM-DD` in Europe/Madrid, and timestamps carry their UTC offset.
+All tools are read-only and return JSON. Dates are `YYYY-MM-DD` in Europe/Madrid, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call. Their results list `missing_dates` (requested days with no record), and when the range reaches yesterday or today they include `watch_data_through`: the time up to which the watch has uploaded today's data, or `null` if it has uploaded nothing today.
 
 | Tool | Returns |
 | --- | --- |
-| `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace, average/max HR, calories |
+| `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories |
 | `get_activity(id)` | Full summary, time per HR zone, strength sets/reps/weights, Garmin split summaries |
 | `get_activity_laps(id)` | Per lap from the FIT file: index, trigger (`manual`, `distance`, `time`, `sessionEnd`, …), duration, distance, pace, avg/max HR, cadence (spm for running) |
 | `get_sleep(start_date, end_date)` | Per night: total, deep, light, REM, awake, score, start/end |
@@ -91,7 +91,7 @@ Garmin Personal API keys expire (at most 1 year). Before expiry:
 3. Restart the server so it drops its cached bearer token: `launchctl kickstart -k gui/$(id -u)/com.example.garmin-mcp.server`. The sync reads the key on every run.
 4. Revoke the old key on the same Garmin page.
 
-If the key expires, tools and the sync fail with `Garmin POST /personalapitoken-service/... failed with HTTP 401` in `logs/server.err.log` / `logs/sync.log`.
+If the key expires, tools answer `Garmin rejected the personal API key …` (claude.ai shows this in the tool result) and the sync logs the same message in `logs/sync.log`.
 
 Rotating the GitHub client secret works the same way: generate a new secret, run `scripts/set-github-oauth.sh`, restart the server, then delete the old secret on GitHub.
 

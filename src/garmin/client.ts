@@ -25,10 +25,18 @@ const ACTIVITY_PAGE_SIZE = 99;
 const ZIP_ACCEPT = "application/zip, application/x-zip-compressed, application/octet-stream";
 
 class GarminApiError extends Error {
-  constructor(status: number, method: string, path: string, body: string) {
+  constructor(
+    readonly status: number,
+    method: string,
+    path: string,
+    body: string,
+  ) {
     super(`Garmin ${method} ${path} failed with HTTP ${String(status)}: ${body.slice(0, 300)}`);
   }
 }
+
+const REJECTED_KEY_STATUSES = new Set([401, 403]);
+const MISSING_ACTIVITY_STATUSES = new Set([403, 404]);
 
 type BearerToken = { value: string; expiresAt: number };
 
@@ -78,7 +86,16 @@ export class GarminClient {
   }
 
   async activity(activityId: number): Promise<ActivityDetail> {
-    return activityDetailSchema.parse(await this.#getJson(`/activity-service/activity/${String(activityId)}`));
+    try {
+      return activityDetailSchema.parse(await this.#getJson(`/activity-service/activity/${String(activityId)}`));
+    } catch (error) {
+      if (error instanceof GarminApiError && MISSING_ACTIVITY_STATUSES.has(error.status)) {
+        throw new Error(`Garmin has no activity ${String(activityId)} in this account. Use list_activities to find activity IDs.`, {
+          cause: error,
+        });
+      }
+      throw error;
+    }
   }
 
   async activityFile(activityId: number): Promise<Uint8Array> {
@@ -165,6 +182,11 @@ export class GarminClient {
       headers: { Accept: "*/*", Authorization: `ApiKey ${await this.readApiKey()}` },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
+    if (REJECTED_KEY_STATUSES.has(response.status)) {
+      throw new Error(
+        `Garmin rejected the personal API key (HTTP ${String(response.status)}); it has probably expired or been revoked. Create a new key and store it with scripts/set-garmin-key.sh on the Mac mini.`,
+      );
+    }
     if (!response.ok) throw new GarminApiError(response.status, "POST", TOKEN_PATH, await response.text());
     const value = (await response.text()).trim();
     return { value, expiresAt: tokenExpiry(value) };
