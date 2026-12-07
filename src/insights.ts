@@ -1,6 +1,8 @@
 import { trainingLoad } from "./analytics/load.js";
 import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
+import { RUNNING_WINDOW_DAYS, runningPerformance } from "./analytics/running.js";
 import type { GarminData } from "./data.js";
+import type { GoalStore } from "./goals.js";
 import { addDays, type DateRange } from "./dates.js";
 
 const LOOKBACK_DAYS = 180;
@@ -28,4 +30,9 @@ export async function readinessReport(data: GarminData, asOf: string) {
     data.daily("daily_summary", window),
   ]);
   return readiness({ asOf, historyStart: load.history_start, hrv, sleep, days, load });
+}
+
+export async function runningReport(data: GarminData, goals: GoalStore, asOf: string) {
+  const activities = await data.activities({ start: addDays(asOf, -(RUNNING_WINDOW_DAYS - 1)), end: asOf });
+  return runningPerformance({ asOf, activities, goals: goals.all() });
 }

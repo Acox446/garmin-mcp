@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
-import { readinessReport, trainingLoadReport } from "./insights.js";
+import { readinessReport, runningReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -278,6 +278,18 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       annotations: READ_ONLY,
     },
     async ({ date }) => json(await readinessReport(data, date ?? todayInMadrid())),
+  );
+
+  server.registerTool(
+    "get_running_performance",
+    {
+      title: "Get running performance",
+      description:
+        "Running fitness from the last 90 days of runs: best efforts (Garmin's fastest 1k, mile, 5k, 10k, half and marathon splits with date, activity id and VDOT), current VDOT, predicted 5k/10k/half/marathon times by Riegel and by VDOT with a pace range, Daniels-style training paces (easy, marathon, threshold, interval, repetition), and for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs. Efforts come from training runs, not races.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await runningReport(data, goals, date ?? todayInMadrid())),
   );
 
   server.registerTool(
