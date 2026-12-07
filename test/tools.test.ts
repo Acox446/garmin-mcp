@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GarminData } from "../src/data.js";
-import { addDays, madridDateTime, todayInMadrid } from "../src/dates.js";
+import { madridDateTime } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { Store } from "../src/store.js";
@@ -39,7 +39,22 @@ async function callError(name: string, args: Record<string, unknown>): Promise<s
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
+
+const TODAY = "2026-12-07";
+const YESTERDAY = "2026-12-06";
+
+function freezeMadridEvening(): void {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${TODAY}T20:00:00Z`));
+}
+
+async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const result = await (await connect()).callTool({ name, arguments: args });
+  const [content] = result.content as { type: string; text: string }[];
+  return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
+}
 
 describe("range limits", () => {
   it("refuses ranges longer than 92 days and says how to narrow them", async () => {
@@ -47,6 +62,11 @@ describe("range limits", () => {
     const text = await callError("get_sleep", { start_date: "2026-01-01", end_date: "2026-12-07" });
     expect(text).toContain("341 days");
     expect(text).toContain("at most 92");
+  });
+
+  it("refuses a 93-day range", async () => {
+    stubGarmin(() => Response.json([]));
+    expect(await callError("get_vo2max", { start_date: "2026-06-01", end_date: "2026-09-01" })).toContain("93 days");
   });
 
   it("accepts a 92-day range", async () => {
@@ -72,46 +92,96 @@ describe("errors that tell the model what to do next", () => {
 });
 
 describe("data freshness", () => {
-  const today = todayInMadrid();
-  const yesterday = addDays(today, -1);
+  const uploadedAt = madridDateTime(Date.parse(`${TODAY}T05:30:00Z`));
 
-  function stubDailyData(): void {
+  function stubDailyData(todaySummary: Record<string, unknown> | null): void {
     stubGarmin((url) => {
       if (url.pathname.startsWith("/sleep-service")) {
-        return Response.json([{ calendarDate: yesterday, sleepTimeSeconds: 27000 }, { calendarDate: null }]);
+        return Response.json([{ calendarDate: YESTERDAY, sleepTimeSeconds: 27000 }, { calendarDate: null }]);
       }
       if (url.pathname.startsWith("/usersummary-service")) {
-        return Response.json({
-          data: [{ calendarDate: today, wellnessChronology: { endTimestampGmt: `${today}T05:30:00.0` } }],
-        });
+        const yesterday = {
+          calendarDate: YESTERDAY,
+          includesWellnessData: true,
+          wellnessChronology: { endTimestampGmt: `${YESTERDAY}T23:00:00.0` },
+        };
+        return Response.json({ data: todaySummary === null ? [yesterday] : [yesterday, todaySummary] });
       }
       return Response.json([]);
     });
   }
 
-  async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const result = await (await connect()).callTool({ name, arguments: args });
-    const [content] = result.content as { type: string; text: string }[];
-    return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
-  }
+  const syncedToday = {
+    calendarDate: TODAY,
+    includesWellnessData: true,
+    wellnessChronology: { endTimestampGmt: `${TODAY}T05:30:00.0` },
+  };
 
-  it("reports how far the watch has uploaded and which recent days have no record", async () => {
-    stubDailyData();
-    const sleep = await callJson("get_sleep", { start_date: yesterday, end_date: today });
-    expect(sleep["watch_data_through"]).toBe(madridDateTime(Date.parse(`${today}T05:30:00Z`)));
-    expect(sleep["missing_dates"]).toEqual([today]);
-    expect(sleep["days"]).toMatchObject([{ date: yesterday, total_s: 27000 }]);
+  it("reports when the watch last uploaded today and which recent nights have no record", async () => {
+    freezeMadridEvening();
+    stubDailyData(syncedToday);
+    const sleep = await callJson("get_sleep", { start_date: YESTERDAY, end_date: TODAY });
+    expect(sleep["watch_data_through"]).toBe(uploadedAt);
+    expect(sleep["missing_dates"]).toEqual([TODAY]);
+    expect(sleep["days"]).toMatchObject([{ date: YESTERDAY, total_s: 27000 }]);
   });
 
-  it("leaves out the upload time for ranges that end before yesterday", async () => {
-    stubDailyData();
-    const sleep = await callJson("get_sleep", { start_date: "2026-11-01", end_date: "2026-11-02" });
-    expect(sleep).toEqual({ missing_dates: ["2026-11-01", "2026-11-02"], days: [] });
+  it("returns null rather than yesterday's day boundary when the watch has not uploaded today", async () => {
+    freezeMadridEvening();
+    stubDailyData(null);
+    expect((await callJson("get_sleep", { start_date: YESTERDAY, end_date: TODAY }))["watch_data_through"]).toBeNull();
+  });
+
+  it("ignores today's summary while it holds no wellness data", async () => {
+    freezeMadridEvening();
+    stubDailyData({ ...syncedToday, includesWellnessData: false });
+    expect((await callJson("get_sleep", { start_date: YESTERDAY, end_date: TODAY }))["watch_data_through"]).toBeNull();
+  });
+
+  it("includes the upload time for a range ending yesterday but not for one ending the day before", async () => {
+    freezeMadridEvening();
+    stubDailyData(syncedToday);
+    expect(await callJson("get_sleep", { start_date: YESTERDAY, end_date: YESTERDAY })).toHaveProperty(
+      "watch_data_through",
+      uploadedAt,
+    );
+    expect(await callJson("get_sleep", { start_date: "2026-12-04", end_date: "2026-12-05" })).toEqual({
+      missing_dates: ["2026-12-04", "2026-12-05"],
+      days: [],
+    });
   });
 
   it("wraps the activity list with the upload time", async () => {
-    stubDailyData();
-    const list = await callJson("list_activities", { start_date: yesterday, end_date: today });
-    expect(list).toEqual({ watch_data_through: madridDateTime(Date.parse(`${today}T05:30:00Z`)), activities: [] });
+    freezeMadridEvening();
+    stubDailyData(syncedToday);
+    const list = await callJson("list_activities", { start_date: YESTERDAY, end_date: TODAY });
+    expect(list).toEqual({ watch_data_through: uploadedAt, activities: [] });
+  });
+});
+
+describe("get_activity on a recent activity", () => {
+  it("picks up a type changed in Garmin Connect after the first call", async () => {
+    freezeMadridEvening();
+    let typeKey = "other";
+    stubGarmin((url) => {
+      const activityType = { typeKey };
+      if (url.pathname.startsWith("/activity-service")) {
+        return Response.json({
+          activityId: 9,
+          activityTypeDTO: activityType,
+          summaryDTO: { startTimeGMT: `${TODAY}T17:00:00.0` },
+        });
+      }
+      return Response.json([{ activityId: 9, startTimeGMT: `${TODAY} 17:00:00`, activityType }]);
+    });
+    const client = await connect();
+    const typeOf = async (): Promise<unknown> => {
+      const result = await client.callTool({ name: "get_activity", arguments: { id: 9 } });
+      const [content] = result.content as { text: string }[];
+      return (JSON.parse(content?.text ?? "{}") as { type?: unknown }).type;
+    };
+    expect(await typeOf()).toBe("other");
+    typeKey = "paddelball";
+    expect(await typeOf()).toBe("paddelball");
   });
 });

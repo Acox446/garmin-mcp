@@ -41,10 +41,13 @@ export class GarminData {
     if (stored === undefined) return this.#fetchActivitySummary(id);
     const cached = this.store.finalDetail(id);
     if (cached !== undefined) return { ...stored, detail: cached };
+    const date = madridDateOfGarminGmt(stored.summary.startTimeGMT);
     const fetchedAt = Date.now();
-    const detail = await this.client.activity(id);
+    const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
     this.store.setActivityDetail(id, detail, fetchedAt);
-    return { ...stored, detail };
+    const refreshed = this.store.activity(id);
+    if (refreshed === undefined) throw new Error(`Activity ${String(id)} is no longer in Garmin Connect`);
+    return { ...refreshed, detail };
   }
 
   async laps(id: number): Promise<Lap[]> {
@@ -64,13 +67,9 @@ export class GarminData {
 
   async watchDataThrough(): Promise<string | null> {
     const today = todayInMadrid();
-    const days = await this.daily("daily_summary", { start: addDays(today, -1), end: today });
-    const latest = days
-      .map((day) => day.wellnessChronology?.endTimestampGmt)
-      .filter((end): end is string => typeof end === "string")
-      .map(parseGarminGmt)
-      .reduce((max, end) => Math.max(max, end), 0);
-    return latest === 0 ? null : madridDateTime(latest);
+    const [summary] = await this.daily("daily_summary", { start: today, end: today });
+    const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
+    return uploadedThrough ? madridDateTime(parseGarminGmt(uploadedThrough)) : null;
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {
