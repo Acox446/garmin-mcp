@@ -24,6 +24,7 @@ install_agent() {
     "launchd/$name.plist" > "$agents/$label.plist"
   plutil -lint "$agents/$label.plist" >/dev/null
   launchctl bootout "$domain/$label" 2>/dev/null || true
+  while launchctl print "$domain/$label" >/dev/null 2>&1; do sleep 0.2; done
   launchctl bootstrap "$domain" "$agents/$label.plist"
   echo "Loaded $label"
 }
