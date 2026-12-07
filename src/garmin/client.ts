@@ -24,13 +24,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const ACTIVITY_PAGE_SIZE = 99;
 const ZIP_ACCEPT = "application/zip, application/x-zip-compressed, application/octet-stream";
 
-export class GarminApiError extends Error {
-  constructor(
-    readonly status: number,
-    method: string,
-    path: string,
-    body: string,
-  ) {
+class GarminApiError extends Error {
+  constructor(status: number, method: string, path: string, body: string) {
     super(`Garmin ${method} ${path} failed with HTTP ${String(status)}: ${body.slice(0, 300)}`);
   }
 }

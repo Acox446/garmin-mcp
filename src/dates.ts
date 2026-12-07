@@ -1,5 +1,5 @@
-export const TIME_ZONE = "Europe/Madrid";
-export const GARMIN_MAX_RANGE_DAYS = 28;
+const TIME_ZONE = "Europe/Madrid";
+const GARMIN_MAX_RANGE_DAYS = 28;
 
 const DAY_MS = 86_400_000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -24,21 +24,17 @@ export function addDays(date: string, days: number): string {
   return fromEpochDay(toEpochDay(date) + days);
 }
 
-export function daysBetween(start: string, end: string): number {
-  return toEpochDay(end) - toEpochDay(start);
-}
-
 export function eachDate({ start, end }: DateRange): string[] {
   const dates: string[] = [];
   for (let day = toEpochDay(start); day <= toEpochDay(end); day++) dates.push(fromEpochDay(day));
   return dates;
 }
 
-export function splitDateRange({ start, end }: DateRange, maxDays = GARMIN_MAX_RANGE_DAYS): DateRange[] {
+export function splitDateRange({ start, end }: DateRange): DateRange[] {
   if (start > end) throw new RangeError(`Start date ${start} is after end date ${end}`);
   const chunks: DateRange[] = [];
-  for (let chunkStart = start; chunkStart <= end; chunkStart = addDays(chunkStart, maxDays)) {
-    const chunkEnd = addDays(chunkStart, maxDays - 1);
+  for (let chunkStart = start; chunkStart <= end; chunkStart = addDays(chunkStart, GARMIN_MAX_RANGE_DAYS)) {
+    const chunkEnd = addDays(chunkStart, GARMIN_MAX_RANGE_DAYS - 1);
     chunks.push({ start: chunkStart, end: chunkEnd < end ? chunkEnd : end });
   }
   return chunks;

@@ -5,7 +5,7 @@ import { activityListItem, formatDuration, hrZoneSeconds } from "./views.js";
 
 const RUN_TYPE = /run/;
 
-export type WeeklyInputs = {
+type WeeklyInputs = {
   weekStart: string;
   activities: SummarizedActivity[];
   sleep: DailySleep[];

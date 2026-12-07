@@ -52,7 +52,7 @@ export type UpstreamIdentity = {
   identify(code: string, codeVerifier: string): Promise<GithubUser>;
 };
 
-export type ProviderOptions = {
+type ProviderOptions = {
   store: OAuthStore;
   github: UpstreamIdentity;
   allowedGithubUserId: number;

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
-export const KEYCHAIN_SERVICE = "garmin-mcp";
+const KEYCHAIN_SERVICE = "garmin-mcp";
 
 export type KeychainAccount = "garmin-api-key" | "github-client-id" | "github-client-secret";
 

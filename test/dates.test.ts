@@ -41,14 +41,6 @@ describe("splitDateRange", () => {
   it("rejects a reversed range", () => {
     expect(() => splitDateRange({ start: "2026-12-07", end: "2026-12-06" })).toThrow(RangeError);
   });
-
-  it("honours a custom chunk size", () => {
-    expect(splitDateRange({ start: "2026-01-01", end: "2026-01-05" }, 2)).toEqual([
-      { start: "2026-01-01", end: "2026-01-02" },
-      { start: "2026-01-03", end: "2026-01-04" },
-      { start: "2026-01-05", end: "2026-01-05" },
-    ]);
-  });
 });
 
 describe("calendar helpers", () => {

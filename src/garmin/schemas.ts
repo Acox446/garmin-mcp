@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const num = z.number().nullish();
 
-export const exerciseSetSchema = z.looseObject({
+const exerciseSetSchema = z.looseObject({
   category: z.string().nullish(),
   subCategory: z.string().nullish(),
   reps: num,
