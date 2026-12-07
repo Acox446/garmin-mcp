@@ -184,3 +184,22 @@ describe("get_activity on a recent activity", () => {
     expect(await typeOf()).toBe("paddelball");
   });
 });
+
+describe("analytics tools on a new account", () => {
+  it("report how much history there is and withhold verdicts until baselines exist", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({
+          data: [YESTERDAY, TODAY].map((calendarDate) => ({ calendarDate, includesWellnessData: true, heartRate: { restingValue: 50 } })),
+        });
+      }
+      if (url.pathname.startsWith("/hrv-service")) return new Response(null, { status: 204 });
+      return Response.json([]);
+    });
+    const load = await callJson("get_training_load", {});
+    expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 2, fitness_ctl: 0 });
+    const readiness = await callJson("get_readiness", { date: TODAY });
+    expect(readiness).toMatchObject({ as_of: TODAY, verdict: "insufficient_data", flags: [] });
+  });
+});

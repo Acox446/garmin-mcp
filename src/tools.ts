@@ -2,7 +2,7 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
-import { trainingLoadReport } from "./insights.js";
+import { readinessReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -199,6 +199,18 @@ export function registerTools(server: McpServer, data: GarminData): void {
       annotations: READ_ONLY,
     },
     async ({ date }) => json(await trainingLoadReport(data, date ?? todayInMadrid())),
+  );
+
+  server.registerTool(
+    "get_readiness",
+    {
+      title: "Get readiness",
+      description:
+        "Morning readiness check for a day: a green/amber/red verdict (or insufficient_data while baselines build) with every flag and the rule behind it; personal baselines for HRV, resting HR, sleep hours, overnight breathing and stress (7-day mean vs the 60 days before, normal band ± 0.5 SD, status below/within/above); sleep debt against Garmin's sleep need over 7 and 14 nights and bedtime/wake-time regularity; an illness watch (resting HR up 2 days with HRV down or breathing up); and current form and load-spike status. Rule-based, not a medical assessment.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await readinessReport(data, date ?? todayInMadrid())),
   );
 
   server.registerTool(
