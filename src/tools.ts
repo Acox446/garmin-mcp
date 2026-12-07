@@ -18,7 +18,7 @@ const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-M
 
 const dateRange = {
   start_date: isoDate.describe("First day, inclusive, YYYY-MM-DD in Europe/Madrid"),
-  end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid"),
+  end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid; at most 92 days after start_date"),
 };
 
 const activityId = { id: z.number().int().positive().describe("Garmin activity ID from list_activities") };
@@ -29,9 +29,18 @@ function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
+const MAX_RANGE_DAYS = 92;
+
 function toRange({ start_date, end_date }: { start_date: string; end_date: string }): DateRange {
   if (start_date > end_date) throw new Error(`start_date ${start_date} is after end_date ${end_date}`);
-  return { start: start_date, end: end_date };
+  const range = { start: start_date, end: end_date };
+  const days = eachDate(range).length;
+  if (days > MAX_RANGE_DAYS) {
+    throw new Error(
+      `The range ${start_date}..${end_date} covers ${String(days)} days; tools accept at most ${String(MAX_RANGE_DAYS)} days per call. Split it into shorter ranges, or use get_weekly_report for week totals.`,
+    );
+  }
+  return range;
 }
 
 export function registerTools(server: McpServer, data: GarminData): void {

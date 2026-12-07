@@ -91,7 +91,7 @@ Garmin Personal API keys expire (at most 1 year). Before expiry:
 3. Restart the server so it drops its cached bearer token: `launchctl kickstart -k gui/$(id -u)/com.example.garmin-mcp.server`. The sync reads the key on every run.
 4. Revoke the old key on the same Garmin page.
 
-If the key expires, tools and the sync fail with `Garmin POST /personalapitoken-service/... failed with HTTP 401` in `logs/server.err.log` / `logs/sync.log`.
+If the key expires, tools answer `Garmin rejected the personal API key …` (claude.ai shows this in the tool result) and the sync logs the same message in `logs/sync.log`.
 
 Rotating the GitHub client secret works the same way: generate a new secret, run `scripts/set-github-oauth.sh`, restart the server, then delete the old secret on GitHub.
 
