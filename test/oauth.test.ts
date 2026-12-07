@@ -35,7 +35,9 @@ beforeAll(async () => {
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
   const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubLogin: "acox446" }, data, provider);
   await new Promise<void>((resolve) => {
-    server = app.listen(0, "127.0.0.1", resolve);
+    server = app.listen(0, "127.0.0.1", () => {
+      resolve();
+    });
   });
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("server did not bind");
