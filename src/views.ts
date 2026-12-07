@@ -1,6 +1,7 @@
 import { madridDateOfGarminGmt, madridDateTime, parseGarminGmt } from "./dates.js";
 import type {
   ActivityDetail,
+  BodyBatteryEvent,
   DailySleep,
   DailySummary,
   HeartRateZones,
@@ -44,10 +45,78 @@ function km(meters: number | null | undefined): number | null {
 }
 
 const PACED_ACTIVITY = /run|walk|hik/;
+const CYCLING_ACTIVITY = /cycl|bik|ride|bmx/;
+
+function isFootActivity(activity: SummarizedActivity): boolean {
+  return PACED_ACTIVITY.test(activity.activityType.typeKey);
+}
 
 function activityPace(activity: SummarizedActivity): string | null {
-  if (!activity.distance || !PACED_ACTIVITY.test(activity.activityType.typeKey)) return null;
+  if (!activity.distance || !isFootActivity(activity)) return null;
   return formatPace(paceSecondsPerKm(activity.averageSpeed));
+}
+
+function garminText(value: string | null | undefined): string | null {
+  return value === undefined || value === null || value === "NONE" ? null : value;
+}
+
+function rounded(value: number | null | undefined, decimals = 0): number | null {
+  return mapPresent(value, (present) => round(present, decimals));
+}
+
+const FEEL_LABELS = new Map([
+  [0, "very_weak"],
+  [25, "weak"],
+  [50, "normal"],
+  [75, "strong"],
+  [100, "very_strong"],
+]);
+
+const BEST_EFFORT_SPLITS = [
+  ["1k", "fastestSplit_1000"],
+  ["1 mile", "fastestSplit_1609"],
+  ["5k", "fastestSplit_5000"],
+  ["10k", "fastestSplit_10000"],
+  ["half marathon", "fastestSplit_21098"],
+  ["marathon", "fastestSplit_42195"],
+] as const;
+
+function bestEfforts(activity: SummarizedActivity): Record<string, string> | null {
+  if (!isFootActivity(activity)) return null;
+  const efforts = BEST_EFFORT_SPLITS.flatMap(([distance, field]) => {
+    const seconds = activity[field];
+    return seconds ? [[distance, formatSeconds(seconds)] as const] : [];
+  });
+  return efforts.length === 0 ? null : Object.fromEntries(efforts);
+}
+
+function runningMetrics(activity: SummarizedActivity) {
+  if (!isFootActivity(activity)) return null;
+  return {
+    grade_adjusted_pace: formatPace(paceSecondsPerKm(activity.avgGradeAdjustedSpeed)),
+    cadence_spm: rounded(activity.averageRunningCadenceInStepsPerMinute),
+    stride_length_m: mapPresent(activity.avgStrideLength, (cm) => round(cm / 100, 2)),
+    ground_contact_ms: rounded(activity.avgGroundContactTime),
+    vertical_oscillation_cm: rounded(activity.avgVerticalOscillation, 1),
+    vertical_ratio_pct: rounded(activity.avgVerticalRatio, 1),
+  };
+}
+
+function powerMetrics(activity: SummarizedActivity) {
+  return mapPresent(activity.avgPower, (avg) => ({
+    avg_w: round(avg),
+    max_w: rounded(activity.maxPower),
+    normalized_w: rounded(activity.normPower),
+  }));
+}
+
+function isCyclingActivity(activity: SummarizedActivity): boolean {
+  return CYCLING_ACTIVITY.test(activity.activityType.typeKey);
+}
+
+function speedKmh(activity: SummarizedActivity): number | null {
+  if (!activity.distance || !isCyclingActivity(activity)) return null;
+  return rounded(mapPresent(activity.averageSpeed, (speed) => speed * 3.6), 1);
 }
 
 export function hrZoneSeconds(activity: SummarizedActivity): number[] {
@@ -73,6 +142,9 @@ export function activityListItem(activity: SummarizedActivity) {
     avg_hr: activity.averageHR ?? null,
     max_hr: activity.maxHR ?? null,
     calories: activity.calories ?? null,
+    training_load: rounded(activity.activityTrainingLoad, 1),
+    aerobic_te: rounded(activity.aerobicTrainingEffect, 1),
+    anaerobic_te: rounded(activity.anaerobicTrainingEffect, 1),
   };
 }
 
@@ -99,7 +171,26 @@ export function activityView(summary: SummarizedActivity, detail: ActivityDetail
               duration: formatDuration(mapPresent(set.duration, (ms) => ms / 1000)),
             })),
           },
-    summary: metricFields(detail.summaryDTO),
+    moving_duration:
+      isFootActivity(summary) || isCyclingActivity(summary) ? formatDuration(summary.movingDuration) : null,
+    elapsed_duration: formatDuration(summary.elapsedDuration),
+    avg_speed_kmh: speedKmh(summary),
+    event_type: summary.eventType?.typeKey ?? null,
+    set_personal_record: summary.pr ?? null,
+    training: {
+      label: garminText(summary.trainingEffectLabel),
+      aerobic_message: garminText(summary.aerobicTrainingEffectMessage),
+      anaerobic_message: garminText(summary.anaerobicTrainingEffectMessage),
+      rpe: mapPresent(detail.summaryDTO.directWorkoutRpe, (rpe) => round(rpe / 10, 1)),
+      feel: mapPresent(detail.summaryDTO.directWorkoutFeel, (feel) => FEEL_LABELS.get(feel) ?? null),
+    },
+    running: runningMetrics(summary),
+    power: powerMetrics(summary),
+    best_efforts: bestEfforts(summary),
+    elevation_gain_m: rounded(summary.elevationGain),
+    elevation_loss_m: rounded(summary.elevationLoss),
+    body_battery_change: summary.differenceBodyBattery ?? null,
+    sweat_loss_ml: rounded(summary.waterEstimated),
     splits: (detail.splitSummaries ?? []).map(metricFields),
   };
 }
@@ -115,9 +206,34 @@ export function sleepView(night: DailySleep) {
     awake_s: night.awakeSleepSeconds ?? null,
     score: night.sleepScores?.["overall"]?.value ?? null,
     score_quality: night.sleepScores?.["overall"]?.qualifierKey ?? null,
+    score_feedback: garminText(night.sleepScoreFeedback),
+    score_factors: sleepScoreFactors(night),
     sleep_start: mapPresent(night.sleepStartTimestampGMT, madridDateTime),
     sleep_end: mapPresent(night.sleepEndTimestampGMT, madridDateTime),
+    breathing_per_min: mapPresent(night.averageRespirationValue, (avg) => ({
+      avg,
+      min: night.lowestRespirationValue ?? null,
+      max: night.highestRespirationValue ?? null,
+    })),
+    avg_sleep_stress: night.avgSleepStress ?? null,
+    avg_hr: night.avgHeartRate ?? null,
+    awake_count: night.awakeCount ?? null,
+    nap_s: night.napTimeSeconds ?? null,
+    sleep_need_min: night.sleepNeed?.actual ?? null,
+    sleep_need_feedback: garminText(night.sleepNeed?.feedback),
+    next_night_sleep_need_min: night.nextSleepNeed?.actual ?? null,
   };
+}
+
+function snakeCase(key: string): string {
+  return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
+function sleepScoreFactors(night: DailySleep): Record<string, string | null> | null {
+  const factors = Object.entries(night.sleepScores ?? {})
+    .filter(([factor]) => factor !== "overall")
+    .map(([factor, score]) => [snakeCase(factor), garminText(score.qualifierKey)] as const);
+  return factors.length === 0 ? null : Object.fromEntries(factors);
 }
 
 export function dailySummaryView(day: DailySummary) {
@@ -136,6 +252,42 @@ export function dailySummaryView(day: DailySummary) {
     intensity_minutes_moderate: day.intensityMinutes?.moderate ?? null,
     intensity_minutes_vigorous: day.intensityMinutes?.vigorous ?? null,
     intensity_minutes_weekly_goal: day.intensityMinutes?.goal ?? null,
+    breathing_per_min: mapPresent(day.respiration?.avgValue, (avg) => ({
+      avg,
+      min: day.respiration?.minValue ?? null,
+      max: day.respiration?.maxValue ?? null,
+    })),
+    stress_minutes: mapPresent(day.stress, stressMinutes),
+    body_battery_latest: day.bodyBattery?.latestValue ?? null,
+    body_battery_events: (day.bodyBattery?.activityEvents ?? []).map(bodyBatteryEventView),
+    calories_active: day.calories?.burnedActive ?? null,
+    calories_total: day.calories?.burnedTotal ?? null,
+  };
+}
+
+function minutes(milliseconds: number | null | undefined): number | null {
+  return mapPresent(milliseconds, (ms) => round(ms / 60_000));
+}
+
+function stressMinutes(stress: NonNullable<DailySummary["stress"]>) {
+  if (stress.restDurationInMillis === null || stress.restDurationInMillis === undefined) return null;
+  return {
+    rest: minutes(stress.restDurationInMillis),
+    low: minutes(stress.lowStressDurationInMillis),
+    medium: minutes(stress.mediumStressDurationInMillis),
+    high: minutes(stress.highStressDurationInMillis),
+    activity: minutes(stress.activityDurationInMillis),
+    uncategorized: minutes(stress.uncategorizedDurationInMillis),
+  };
+}
+
+function bodyBatteryEventView(event: BodyBatteryEvent) {
+  return {
+    type: event.eventType ?? null,
+    start: mapPresent(event.eventStartTimeGmt, (gmt) => madridDateTime(parseGarminGmt(gmt))),
+    duration_min: minutes(event.durationInMillis),
+    impact: event.bodyBatteryImpact ?? null,
+    feedback: garminText(event.shortFeedback),
   };
 }
 
@@ -152,7 +304,13 @@ export function hrvView(nights: HrvSummary[], dates: string[]) {
       last_night_avg_ms: night?.lastNightAvg ?? null,
       last_night_5min_high_ms: night?.lastNight5MinHigh ?? null,
       garmin_weekly_avg_ms: night?.weeklyAvg ?? null,
-      status: night?.status ?? null,
+      status: garminText(night?.status),
+      garmin_feedback: garminText(night?.feedbackPhrase),
+      garmin_baseline: mapPresent(night?.baseline, (baseline) => ({
+        low_below_ms: baseline.lowUpper ?? null,
+        balanced_from_ms: baseline.balancedLow ?? null,
+        balanced_to_ms: baseline.balancedUpper ?? null,
+      })),
       rolling_7_night_mean_ms: window.length === 0 ? null : round(window.reduce((a, b) => a + b, 0) / window.length, 1),
       rolling_7_night_count: window.length,
     };
