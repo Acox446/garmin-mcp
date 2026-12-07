@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.garmin-mcp.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>dist/server.js</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__PROJECT__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>GARMIN_MCP_DATA_DIR</key>
+    <string>__PROJECT__/data</string>
+    <key>GARMIN_MCP_PORT</key>
+    <string>__PORT__</string>
+    <key>GARMIN_MCP_PUBLIC_URL</key>
+    <string>__PUBLIC_URL__</string>
+    <key>GARMIN_MCP_ALLOWED_GITHUB_LOGIN</key>
+    <string>__GITHUB_LOGIN__</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__PROJECT__/logs/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>__PROJECT__/logs/server.err.log</string>
+</dict>
+</plist>
