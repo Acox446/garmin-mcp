@@ -1,6 +1,7 @@
 import { madridDateOfGarminGmt, madridDateTime, parseGarminGmt } from "./dates.js";
 import type {
   ActivityDetail,
+  BodyBatteryEvent,
   DailySleep,
   DailySummary,
   HeartRateZones,
@@ -230,6 +231,41 @@ export function dailySummaryView(day: DailySummary) {
     intensity_minutes_moderate: day.intensityMinutes?.moderate ?? null,
     intensity_minutes_vigorous: day.intensityMinutes?.vigorous ?? null,
     intensity_minutes_weekly_goal: day.intensityMinutes?.goal ?? null,
+    breathing_per_min: mapPresent(day.respiration?.avgValue, (avg) => ({
+      avg,
+      min: day.respiration?.minValue ?? null,
+      max: day.respiration?.maxValue ?? null,
+    })),
+    stress_minutes: mapPresent(day.stress, stressMinutes),
+    body_battery_latest: day.bodyBattery?.latestValue ?? null,
+    body_battery_events: (day.bodyBattery?.activityEvents ?? []).map(bodyBatteryEventView),
+    calories_active: day.calories?.burnedActive ?? null,
+    calories_total: day.calories?.burnedTotal ?? null,
+  };
+}
+
+function minutes(milliseconds: number | null | undefined): number | null {
+  return mapPresent(milliseconds, (ms) => round(ms / 60_000));
+}
+
+function stressMinutes(stress: NonNullable<DailySummary["stress"]>) {
+  if (stress.restDurationInMillis === null || stress.restDurationInMillis === undefined) return null;
+  return {
+    rest: minutes(stress.restDurationInMillis),
+    low: minutes(stress.lowStressDurationInMillis),
+    medium: minutes(stress.mediumStressDurationInMillis),
+    high: minutes(stress.highStressDurationInMillis),
+    activity: minutes(stress.activityDurationInMillis),
+  };
+}
+
+function bodyBatteryEventView(event: BodyBatteryEvent) {
+  return {
+    type: event.eventType ?? null,
+    start: mapPresent(event.eventStartTimeGmt, (gmt) => madridDateTime(parseGarminGmt(gmt))),
+    duration_min: minutes(event.durationInMillis),
+    impact: event.bodyBatteryImpact ?? null,
+    feedback: event.shortFeedback === "NONE" ? null : (event.shortFeedback ?? null),
   };
 }
 

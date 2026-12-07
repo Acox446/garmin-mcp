@@ -114,13 +114,42 @@ export const hrvDailySummarySchema = z
 
 const valueSchema = z.looseObject({ value: num, goal: num });
 
+const bodyBatteryEventSchema = z.looseObject({
+  eventType: z.string().nullish(),
+  eventStartTimeGmt: z.string().nullish(),
+  durationInMillis: num,
+  bodyBatteryImpact: num,
+  shortFeedback: z.string().nullish(),
+});
+export type BodyBatteryEvent = z.infer<typeof bodyBatteryEventSchema>;
+
 export const dailySummarySchema = z.looseObject({
   calendarDate: z.string(),
   heartRate: z.looseObject({ restingValue: num, minValue: num, maxValue: num }).nullish(),
-  stress: z.looseObject({ avgLevel: num, maxLevel: num, qualifier: z.string().nullish() }).nullish(),
-  bodyBattery: z
-    .looseObject({ minValue: num, maxValue: num, chargedValue: num, drainedValue: num, endOfDayValue: num })
+  stress: z
+    .looseObject({
+      avgLevel: num,
+      maxLevel: num,
+      qualifier: z.string().nullish(),
+      restDurationInMillis: num,
+      lowStressDurationInMillis: num,
+      mediumStressDurationInMillis: num,
+      highStressDurationInMillis: num,
+      activityDurationInMillis: num,
+    })
     .nullish(),
+  bodyBattery: z
+    .looseObject({
+      minValue: num,
+      maxValue: num,
+      chargedValue: num,
+      drainedValue: num,
+      latestValue: num,
+      activityEvents: z.array(bodyBatteryEventSchema).nullish(),
+    })
+    .nullish(),
+  respiration: z.looseObject({ avgValue: num, minValue: num, maxValue: num }).nullish(),
+  calories: z.looseObject({ burnedActive: num, burnedTotal: num }).nullish(),
   movement: z.looseObject({ steps: valueSchema.nullish() }).nullish(),
   intensityMinutes: z.looseObject({ moderate: num, vigorous: num, goal: num }).nullish(),
   includesWellnessData: z.boolean().nullish(),

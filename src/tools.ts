@@ -144,7 +144,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     "get_daily_summary",
     {
       title: "Get daily summary",
-      description: `Per day: resting heart rate, stress, Body Battery, steps and intensity minutes. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },

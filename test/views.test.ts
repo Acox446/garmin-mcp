@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 import { weeklyReport } from "../src/reports.js";
-import { activityListItem, activityView, hrvView, metricFields, sleepView } from "../src/views.js";
+import { activityListItem, activityView, dailySummaryView, hrvView, metricFields, sleepView } from "../src/views.js";
 
 function activity(overrides: Partial<SummarizedActivity> & Pick<SummarizedActivity, "activityId">): SummarizedActivity {
   return {
@@ -314,6 +314,79 @@ describe("sleepView", () => {
       sleep_need_min: null,
       next_night_sleep_need_min: null,
       score_factors: {},
+    });
+  });
+});
+
+describe("dailySummaryView", () => {
+  const day = {
+    calendarDate: "2026-12-06",
+    heartRate: { restingValue: 52 },
+    stress: {
+      avgLevel: 23,
+      maxLevel: 88,
+      qualifier: "calm",
+      restDurationInMillis: 49_140_000,
+      lowStressDurationInMillis: 10_380_000,
+      mediumStressDurationInMillis: 4_380_000,
+      highStressDurationInMillis: 1_080_000,
+      activityDurationInMillis: 12_660_000,
+    },
+    bodyBattery: {
+      minValue: 17,
+      maxValue: 82,
+      chargedValue: 71,
+      drainedValue: 48,
+      latestValue: 42,
+      activityEvents: [
+        {
+          eventType: "SLEEP",
+          eventStartTimeGmt: "2026-12-05T23:51:49.0",
+          durationInMillis: 32_040_000,
+          bodyBatteryImpact: 65,
+          shortFeedback: "NONE",
+          deviceId: 1234567890,
+        },
+        {
+          eventType: "ACTIVITY",
+          eventStartTimeGmt: "2026-12-06T11:33:10.0",
+          durationInMillis: 4_560_000,
+          bodyBatteryImpact: -21,
+          shortFeedback: "IMPROVING_AEROBIC_ENDURANCE",
+        },
+      ],
+    },
+    respiration: { avgValue: 14, minValue: 6, maxValue: 24 },
+    calories: { burnedActive: 1038, burnedTotal: 3127 },
+  };
+
+  it("adds breathing, stress minutes per band, calories and Body Battery events", () => {
+    expect(dailySummaryView(day)).toMatchObject({
+      breathing_per_min: { avg: 14, min: 6, max: 24 },
+      stress_minutes: { rest: 819, low: 173, medium: 73, high: 18, activity: 211 },
+      body_battery_latest: 42,
+      body_battery_events: [
+        { type: "SLEEP", start: "2026-12-06T00:51:49+01:00", duration_min: 534, impact: 65, feedback: null },
+        {
+          type: "ACTIVITY",
+          start: "2026-12-06T12:33:10+01:00",
+          duration_min: 76,
+          impact: -21,
+          feedback: "IMPROVING_AEROBIC_ENDURANCE",
+        },
+      ],
+      calories_active: 1038,
+      calories_total: 3127,
+    });
+    expect(JSON.stringify(dailySummaryView(day))).not.toContain("1234567890");
+  });
+
+  it("uses nulls and an empty event list for a day without that data", () => {
+    expect(dailySummaryView({ calendarDate: "2026-12-01" })).toMatchObject({
+      breathing_per_min: null,
+      stress_minutes: null,
+      body_battery_events: [],
+      calories_total: null,
     });
   });
 });
