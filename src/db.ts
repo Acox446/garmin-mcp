@@ -76,6 +76,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE activities ADD COLUMN detail_fetched_at INTEGER;
   `,
+  `
+  UPDATE activities SET laps = NULL;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

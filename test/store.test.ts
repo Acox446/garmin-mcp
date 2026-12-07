@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { madridMidnight } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
@@ -94,5 +97,20 @@ describe("Store.finalDetail", () => {
     const store = storeWithActivity();
     store.setActivityDetail(7, detail(60), madridMidnight("2026-12-09"));
     expect(store.finalDetail(7)?.summaryDTO["directWorkoutRpe"]).toBe(60);
+  });
+});
+
+describe("database migrations", () => {
+  it("clears laps parsed before pace was limited to foot sports so they are parsed again", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "garmin-mcp-")), "garmin.db");
+    const before = openDatabase(path);
+    const padel = { activityId: 1, startTimeGMT: "2026-12-05 17:40:41", activityType: { typeKey: "paddelball" } };
+    before
+      .prepare("INSERT INTO activities (id, start_date, summary, laps) VALUES (1, '2026-12-05', ?, '[]')")
+      .run(JSON.stringify(padel));
+    before.pragma("user_version = 4");
+    before.close();
+    const store = new Store(openDatabase(path));
+    expect(store.activityIdsWithoutLaps({ start: "2026-12-05", end: "2026-12-05" })).toEqual([1]);
   });
 });
