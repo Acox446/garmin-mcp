@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { Decoder, Encoder, Profile, Stream, type LapMesg, type SessionMesg } from "@garmin/fitsdk";
+import { Decoder, Encoder, Profile, Stream, type FileIdMesg, type LapMesg, type RecordMesg, type SessionMesg } from "@garmin/fitsdk";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { fitFromZip, parseLaps } from "../src/fit.js";
+import { analyseRun, fitFromZip, parseLaps } from "../src/fit.js";
 
 const runFit = new Uint8Array(readFileSync(new URL("fixtures/run-14-laps.fit", import.meta.url)));
 
@@ -81,4 +81,67 @@ it("rejects a corrupted FIT file", () => {
   const corrupted = runFit.slice();
   corrupted[200] = (corrupted[200] ?? 0) ^ 0xff;
   expect(() => parseLaps(corrupted)).toThrow(/integrity/);
+});
+
+type RecordSpec = { seconds: number; heartRate: number; speed: number };
+
+function runFile(records: RecordSpec[], sport: NonNullable<LapMesg["sport"]> = "running"): Uint8Array {
+  const start = Date.parse("2026-12-06T11:33:10Z");
+  const encoder = new Encoder();
+  const fileId: FileIdMesg = { type: "activity", manufacturer: "garmin", timeCreated: new Date(start) };
+  encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
+  for (const { seconds, heartRate, speed } of records) {
+    const record: RecordMesg = { timestamp: new Date(start + seconds * 1000), heartRate, enhancedSpeed: speed };
+    encoder.onMesg(Profile.MesgNum["RECORD"] ?? 0, record);
+  }
+  const session: SessionMesg = { sport, timestamp: new Date(start) };
+  encoder.onMesg(Profile.MesgNum["SESSION"] ?? 0, session);
+  return encoder.close();
+}
+
+function steadyRun(minutes: number, firstHalfHr: number, secondHalfHr: number, everySeconds = 1): RecordSpec[] {
+  const total = minutes * 60;
+  return Array.from({ length: Math.floor(total / everySeconds) + 1 }, (_, index) => {
+    const seconds = index * everySeconds;
+    return { seconds, heartRate: seconds < total / 2 ? firstHalfHr : secondHalfHr, speed: 3 };
+  });
+}
+
+describe("analyseRun", () => {
+  it("computes efficiency, decoupling and heart-rate drift between the two halves of a steady run", () => {
+    const analysis = analyseRun(runFile(steadyRun(30, 150, 165)));
+    expect(analysis).toMatchObject({
+      moving_minutes: 30,
+      efficiency_factor: 1.14,
+      ef_first_half: 1.2,
+      ef_second_half: 1.09,
+      decoupling_pct: 9.1,
+      hr_drift_bpm: 15,
+      pace_variability_pct: 0,
+    });
+  });
+
+  it("weights by time, not by number of samples, as smart recording logs unevenly", () => {
+    const sparseSecondHalf = steadyRun(30, 150, 165).filter((record) => record.seconds < 900 || record.seconds % 5 === 0);
+    expect(analyseRun(runFile(sparseSecondHalf))).toMatchObject({ efficiency_factor: 1.14, decoupling_pct: 9.1, hr_drift_bpm: 15 });
+  });
+
+  it("leaves out pauses", () => {
+    const records = steadyRun(30, 150, 150).map((record) =>
+      record.seconds > 600 && record.seconds < 900 ? { ...record, speed: 0 } : record,
+    );
+    expect(analyseRun(runFile(records))?.moving_minutes).toBe(25);
+  });
+
+  it("needs 20 minutes of moving time for decoupling", () => {
+    expect(analyseRun(runFile(steadyRun(15, 150, 160)))).toMatchObject({
+      moving_minutes: 15,
+      decoupling_pct: null,
+      note: "Decoupling needs at least 20 minutes of moving time.",
+    });
+  });
+
+  it("does not analyse sports other than running, walking and hiking", () => {
+    expect(analyseRun(runFile(steadyRun(30, 150, 160), "racket"))).toBeNull();
+  });
 });

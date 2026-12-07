@@ -22,15 +22,15 @@ async function syncRange(data: GarminData, range: DateRange, force: boolean): Pr
   }
 
   const failures: string[] = [];
-  const missingLaps = data.activityIdsWithoutLaps(range);
-  for (const id of missingLaps) {
+  const unparsed = data.activityIdsToParse(range);
+  for (const id of unparsed) {
     try {
-      await data.laps(id);
+      await data.activityFile(id);
     } catch (error) {
-      failures.push(`laps for activity ${String(id)}: ${error instanceof Error ? error.message : String(error)}`);
+      failures.push(`activity file ${String(id)}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  log(`  laps parsed: ${String(missingLaps.length - failures.length)} of ${String(missingLaps.length)}`);
+  log(`  activity files parsed: ${String(unparsed.length - failures.length)} of ${String(unparsed.length)}`);
   return failures;
 }
 

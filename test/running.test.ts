@@ -42,7 +42,7 @@ describe("runningPerformance", () => {
   ];
 
   it("takes the fastest Garmin split per distance from runs only", () => {
-    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [] });
+    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [], analyses: new Map() });
     expect(result.best_efforts.map((effort) => [effort.distance, effort.time, effort.activity_id])).toEqual([
       ["1k", "0:05:10", 2],
       ["1 mile", "0:08:49", 2],
@@ -53,7 +53,7 @@ describe("runningPerformance", () => {
   });
 
   it("predicts from the best effort of at least 5k, as a range across Riegel and VDOT", () => {
-    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [] });
+    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [], analyses: new Map() });
     expect(result.source?.distance).toBe("10k");
     const half = result.predictions.find((prediction) => prediction.distance === "half marathon");
     const riegelHalf = riegel(3503.08, 10000, 21097.5);
@@ -63,15 +63,47 @@ describe("runningPerformance", () => {
 
   it("compares upcoming goals with the prediction", () => {
     const goal: RaceGoal = { id: 1, name: "Spring half", date: "2027-03-21", distanceM: 21097.5, targetS: 6300 };
-    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [goal] });
+    const result = runningPerformance({ asOf: "2026-12-07", activities: runs, goals: [goal], analyses: new Map() });
     const [comparison] = result.goals;
     expect(comparison).toMatchObject({ id: 1, target_time: "1:45:00", days_to_go: 104 });
     expect(comparison?.vdot_needed).toBeCloseTo(vdot(21097.5, 6300), 1);
     expect(comparison?.gap_s).toBeGreaterThan(0);
   });
 
+  it("lists efficiency and decoupling for runs of 20 minutes or more, oldest first", () => {
+    const analysis = (movingMinutes: number, efficiency: number, decoupling: number | null) => ({
+      moving_minutes: movingMinutes,
+      efficiency_factor: efficiency,
+      ef_first_half: null,
+      ef_second_half: null,
+      decoupling_pct: decoupling,
+      hr_drift_bpm: null,
+      pace_variability_pct: 4.2,
+      note: null,
+    });
+    const timed = [
+      run(10, "2026-12-06", { distance: 13085 }),
+      run(11, "2026-12-01", { distance: 5330 }),
+      run(12, "2026-12-05", { distance: 1140 }),
+    ];
+    const result = runningPerformance({
+      asOf: "2026-12-07",
+      activities: timed,
+      goals: [],
+      analyses: new Map([
+        [10, analysis(75.4, 1.11, 3.2)],
+        [11, analysis(32.4, 1.07, 1.5)],
+        [12, analysis(7.8, 1.02, null)],
+      ]),
+    });
+    expect(result.efficiency_trend).toEqual([
+      { date: "2026-12-01", activity_id: 11, distance_km: 5.33, moving_minutes: 32.4, efficiency_factor: 1.07, decoupling_pct: 1.5, pace_variability_pct: 4.2 },
+      { date: "2026-12-06", activity_id: 10, distance_km: 13.09, moving_minutes: 75.4, efficiency_factor: 1.11, decoupling_pct: 3.2, pace_variability_pct: 4.2 },
+    ]);
+  });
+
   it("says so when there are no runs to learn from", () => {
-    const result = runningPerformance({ asOf: "2026-12-07", activities: [runs[3] as SummarizedActivity], goals: [] });
+    const result = runningPerformance({ asOf: "2026-12-07", activities: [runs[3] as SummarizedActivity], goals: [], analyses: new Map() });
     expect(result).toMatchObject({ best_efforts: [], source: null, vdot: null, predictions: [], training_paces: null });
     expect(result.notes).toContain("No runs with Garmin split times in the last 90 days.");
   });

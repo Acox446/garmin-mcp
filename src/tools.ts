@@ -163,13 +163,16 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
   server.registerTool(
     "get_activity_laps",
     {
-      title: "Get activity laps",
+      title: "Get activity laps and run analysis",
       description:
-        "Per-lap splits parsed from the activity's original FIT file: index, lap trigger (manual, distance, time, sessionEnd, ...), duration, distance, average pace, average/max heart rate and average cadence.",
+        "Parsed from the activity's original FIT file. laps: index, lap trigger (manual, distance, time, sessionEnd, ...), duration, distance, average pace, average/max heart rate and average cadence. analysis (running, walking and hiking; null otherwise), weighted by time over moving periods: efficiency factor (speed in m/min per heartbeat), the same for each half, aerobic decoupling % between halves (under 5% steady, 5-10% moderate drift, over 10% large; only meaningful for steady efforts of 20+ minutes), heart-rate drift and pace variability % (high values mean intervals or stops, so decoupling does not apply).",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
-    async ({ id }) => json({ id, laps: await data.laps(id) }),
+    async ({ id }) => {
+      const { laps, analysis } = await data.activityFile(id);
+      return json({ id, laps, analysis });
+    },
   );
 
   server.registerTool(
@@ -285,7 +288,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get running performance",
       description:
-        "Running fitness from the last 90 days of runs: best efforts (Garmin's fastest 1k, mile, 5k, 10k, half and marathon splits with date, activity id and VDOT), current VDOT, predicted 5k/10k/half/marathon times by Riegel and by VDOT with a pace range, Daniels-style training paces (easy, marathon, threshold, interval, repetition), and for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs. Efforts come from training runs, not races.",
+        "Running fitness from the last 90 days of runs: best efforts (Garmin's fastest 1k, mile, 5k, 10k, half and marathon splits with date, activity id and VDOT), current VDOT, predicted 5k/10k/half/marathon times by Riegel and by VDOT with a pace range, Daniels-style training paces (easy, marathon, threshold, interval, repetition), for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs, and an efficiency trend (efficiency factor and aerobic decoupling per run of 20+ minutes). Efforts come from training runs, not races.",
       inputSchema: asOfDate,
       annotations: READ_ONLY,
     },

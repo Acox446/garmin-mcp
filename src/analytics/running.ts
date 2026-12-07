@@ -1,4 +1,5 @@
 import { addDays, madridDateOfGarminGmt } from "../dates.js";
+import type { RunAnalysis } from "../fit.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { raceGoalView, type RaceGoal } from "../goals.js";
 import { formatPace, round } from "../units.js";
@@ -8,6 +9,7 @@ export const RUNNING_WINDOW_DAYS = 90;
 const RUN_TYPE = /run/;
 const RIEGEL_EXPONENT = 1.06;
 const MIN_SOURCE_METERS = 5000;
+const MIN_TREND_MINUTES = 20;
 
 const EFFORTS = [
   { label: "1k", meters: 1000, field: "fastestSplit_1000" },
@@ -21,7 +23,7 @@ const EFFORTS = [
 const TRAINING_INTENSITY = { easySlow: 0.59, easyFast: 0.74, threshold: 0.88, interval: 0.975, repetition: 1.05 };
 
 const METHOD =
-  "Best efforts are the fastest Garmin split per distance across runs in the last 90 days. VDOT uses the Daniels-Gilbert formulas. Predictions come from the effort of 5 km or more with the highest VDOT (or the best shorter one if none): Riegel T2 = T1 × (D2/D1)^1.06 and the VDOT-equivalent race time, given as a range. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time.";
+  "Best efforts are the fastest Garmin split per distance across runs in the last 90 days. VDOT uses the Daniels-Gilbert formulas. Predictions come from the effort of 5 km or more with the highest VDOT (or the best shorter one if none): Riegel T2 = T1 × (D2/D1)^1.06 and the VDOT-equivalent race time, given as a range. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time. efficiency_trend lists runs with 20+ moving minutes: efficiency factor is speed in m/min per heartbeat, decoupling compares the two halves (see get_activity_laps).";
 
 type Effort = { label: string; meters: number; seconds: number; date: string; activityId: number; vdot: number };
 
@@ -105,9 +107,38 @@ function predictionFor(source: Effort, meters: number) {
   return { byRiegel, byVdot, middle: (byRiegel + byVdot) / 2, fast: Math.min(byRiegel, byVdot), slow: Math.max(byRiegel, byVdot) };
 }
 
-type PerformanceInputs = { asOf: string; activities: SummarizedActivity[]; goals: RaceGoal[] };
+type PerformanceInputs = {
+  asOf: string;
+  activities: SummarizedActivity[];
+  goals: RaceGoal[];
+  analyses: Map<number, RunAnalysis | null>;
+};
 
-export function runningPerformance({ asOf, activities, goals }: PerformanceInputs) {
+function efficiencyTrend(runs: SummarizedActivity[], analyses: Map<number, RunAnalysis | null>) {
+  return runs
+    .flatMap((run) => {
+      const analysis = analyses.get(run.activityId);
+      if (!analysis || analysis.moving_minutes < MIN_TREND_MINUTES) return [];
+      return [
+        {
+          date: madridDateOfGarminGmt(run.startTimeGMT),
+          activity_id: run.activityId,
+          distance_km: run.distance ? round(run.distance / 1000, 2) : null,
+          moving_minutes: analysis.moving_minutes,
+          efficiency_factor: analysis.efficiency_factor,
+          decoupling_pct: analysis.decoupling_pct,
+          pace_variability_pct: analysis.pace_variability_pct,
+        },
+      ];
+    })
+    .sort((a, b) => a.date.localeCompare(b.date) || a.activity_id - b.activity_id);
+}
+
+export function isAnalysableRun(activity: SummarizedActivity): boolean {
+  return RUN_TYPE.test(activity.activityType.typeKey) && activity.manualActivity !== true;
+}
+
+export function runningPerformance({ asOf, activities, goals, analyses }: PerformanceInputs) {
   const start = addDays(asOf, -(RUNNING_WINDOW_DAYS - 1));
   const runs = activities.filter((activity) => {
     const date = madridDateOfGarminGmt(activity.startTimeGMT);
@@ -152,6 +183,7 @@ export function runningPerformance({ asOf, activities, goals }: PerformanceInput
             };
           }),
     training_paces: source === null ? null : trainingPaces(source.vdot),
+    efficiency_trend: efficiencyTrend(runs, analyses),
     goals: goals
       .map((goal) => ({ goal, view: raceGoalView(goal, asOf) }))
       .filter(({ view }) => view.days_to_go >= 0)

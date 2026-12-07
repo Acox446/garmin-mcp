@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { addDays, eachDate, madridDateOfGarminGmt, madridMidnight, type DateRange } from "./dates.js";
 import type { Db } from "./db.js";
-import type { Lap } from "./fit.js";
+import type { Lap, ParsedActivityFile, RunAnalysis } from "./fit.js";
 import {
   activityDetailSchema,
   dailySleepSchema,
@@ -25,7 +25,7 @@ export type FetchKind = DailyKind | "activities";
 
 export type StoredActivity = {
   summary: SummarizedActivity;
-  laps: Lap[] | null;
+  file: ParsedActivityFile | null;
 };
 
 const FINALITY_LAG_DAYS = 7;
@@ -34,7 +34,7 @@ function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
   return (fetchedAt ?? 0) >= madridMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 }
 
-type ActivityRow = { summary: string; laps: string | null };
+type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
 
 export class Store {
   constructor(private readonly db: Db) {}
@@ -68,12 +68,15 @@ export class Store {
 
   activity(id: number): StoredActivity | undefined {
     const row = this.db
-      .prepare<[number], ActivityRow>("SELECT summary, laps FROM activities WHERE id = ?")
+      .prepare<[number], ActivityRow>("SELECT summary, laps, analysis, file_parsed_at FROM activities WHERE id = ?")
       .get(id);
     if (row === undefined) return undefined;
     return {
       summary: summarizedActivitySchema.parse(JSON.parse(row.summary)),
-      laps: row.laps === null ? null : (JSON.parse(row.laps) as Lap[]),
+      file:
+        row.file_parsed_at === null || row.laps === null || row.analysis === null
+          ? null
+          : { laps: JSON.parse(row.laps) as Lap[], analysis: JSON.parse(row.analysis) as RunAnalysis | null },
     };
   }
 
@@ -87,10 +90,10 @@ export class Store {
     return activityDetailSchema.parse(JSON.parse(row.detail));
   }
 
-  activityIdsWithoutLaps({ start, end }: DateRange): number[] {
+  activityIdsToParse({ start, end }: DateRange): number[] {
     const rows = this.db
       .prepare<[string, string], { id: number; summary: string }>(
-        "SELECT id, summary FROM activities WHERE laps IS NULL AND start_date BETWEEN ? AND ? ORDER BY start_date, id",
+        "SELECT id, summary FROM activities WHERE file_parsed_at IS NULL AND start_date BETWEEN ? AND ? ORDER BY start_date, id",
       )
       .all(start, end);
     return rows
@@ -104,8 +107,10 @@ export class Store {
       .run(JSON.stringify(detail), fetchedAt, id);
   }
 
-  setActivityLaps(id: number, laps: Lap[]): void {
-    this.db.prepare("UPDATE activities SET laps = ? WHERE id = ?").run(JSON.stringify(laps), id);
+  setActivityFile(id: number, file: ParsedActivityFile, parsedAt: number): void {
+    this.db
+      .prepare("UPDATE activities SET laps = ?, analysis = ?, file_parsed_at = ? WHERE id = ?")
+      .run(JSON.stringify(file.laps), JSON.stringify(file.analysis), parsedAt, id);
   }
 
   upsertDaily<K extends DailyKind>(kind: K, records: { date: string; data: DailyRecord<K> }[]): void {

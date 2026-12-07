@@ -1,7 +1,8 @@
 import { trainingLoad } from "./analytics/load.js";
 import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
-import { RUNNING_WINDOW_DAYS, runningPerformance } from "./analytics/running.js";
+import { isAnalysableRun, RUNNING_WINDOW_DAYS, runningPerformance } from "./analytics/running.js";
 import type { GarminData } from "./data.js";
+import type { RunAnalysis } from "./fit.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, type DateRange } from "./dates.js";
 
@@ -34,5 +35,9 @@ export async function readinessReport(data: GarminData, asOf: string) {
 
 export async function runningReport(data: GarminData, goals: GoalStore, asOf: string) {
   const activities = await data.activities({ start: addDays(asOf, -(RUNNING_WINDOW_DAYS - 1)), end: asOf });
-  return runningPerformance({ asOf, activities, goals: goals.all() });
+  const analyses = new Map<number, RunAnalysis | null>();
+  for (const run of activities.filter(isAnalysableRun)) {
+    analyses.set(run.activityId, (await data.activityFile(run.activityId)).analysis);
+  }
+  return runningPerformance({ asOf, activities, goals: goals.all(), analyses });
 }
