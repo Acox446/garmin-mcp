@@ -36,6 +36,7 @@ class GarminApiError extends Error {
 }
 
 const REJECTED_KEY_STATUSES = new Set([401, 403]);
+const MISSING_ACTIVITY_STATUSES = new Set([403, 404]);
 
 type BearerToken = { value: string; expiresAt: number };
 
@@ -88,8 +89,8 @@ export class GarminClient {
     try {
       return activityDetailSchema.parse(await this.#getJson(`/activity-service/activity/${String(activityId)}`));
     } catch (error) {
-      if (error instanceof GarminApiError && error.status === 404) {
-        throw new Error(`Garmin has no activity ${String(activityId)}. Use list_activities to find activity IDs.`, {
+      if (error instanceof GarminApiError && MISSING_ACTIVITY_STATUSES.has(error.status)) {
+        throw new Error(`Garmin has no activity ${String(activityId)} in this account. Use list_activities to find activity IDs.`, {
           cause: error,
         });
       }

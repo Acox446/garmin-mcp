@@ -60,8 +60,8 @@ describe("range limits", () => {
 });
 
 describe("errors that tell the model what to do next", () => {
-  it("points to list_activities when Garmin has no such activity", async () => {
-    stubGarmin(() => new Response("No activity exists", { status: 404 }));
+  it.each([403, 404])("points to list_activities when Garmin answers %i for an activity", async (status) => {
+    stubGarmin(() => new Response("{}", { status }));
     expect(await callError("get_activity", { id: 123 })).toMatch(/no activity 123.*list_activities/i);
   });
 
