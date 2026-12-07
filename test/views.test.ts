@@ -182,6 +182,19 @@ describe("activityView", () => {
     const view = activityView(ride, { ...detail, summaryDTO: { startTimeGMT: "2026-12-04T09:00:00.0" } });
     expect(view).toMatchObject({ avg_pace: null, avg_speed_kmh: 27, power: { avg_w: 190, max_w: null } });
   });
+
+  it("gives no speed or moving time for padel, where the recorded distance is court drift", () => {
+    const padel = activity({
+      activityId: 5,
+      activityType: { typeKey: "paddelball" },
+      distance: 478.8,
+      averageSpeed: 0.099,
+      movingDuration: 382,
+      elapsedDuration: 4819,
+    });
+    const view = activityView(padel, { ...detail, summaryDTO: { startTimeGMT: "2026-12-05T17:40:41.0" } });
+    expect(view).toMatchObject({ avg_speed_kmh: null, moving_duration: null, elapsed_duration: "1:20:19" });
+  });
 });
 
 describe("activity pace", () => {

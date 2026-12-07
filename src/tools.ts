@@ -78,7 +78,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get activity",
       description:
-        "One activity in detail: moving and elapsed time; time per heart-rate zone; strength sets/reps; training load, training effect and its label, and the RPE (1-10) and feel entered in Garmin Connect; power when recorded; average speed in km/h for non-foot sports; for running, walking and hiking also grade-adjusted pace, running dynamics and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, event type (race or not), set_personal_record (true when the activity set at least one Garmin personal record; which one is not available), and Garmin's split summaries.",
+        "One activity in detail: elapsed time, and moving time for foot and cycling sports; time per heart-rate zone; strength sets/reps; training load, training effect and its label, and the RPE (1-10) and feel entered in Garmin Connect; power when recorded; average speed in km/h for cycling; for running, walking and hiking also grade-adjusted pace, running dynamics and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, event type (race or not), set_personal_record (true when the activity set at least one Garmin personal record; which one is not available), and Garmin's split summaries.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },

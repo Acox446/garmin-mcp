@@ -45,6 +45,7 @@ function km(meters: number | null | undefined): number | null {
 }
 
 const PACED_ACTIVITY = /run|walk|hik/;
+const CYCLING_ACTIVITY = /cycl|bik|ride|bmx/;
 
 function isFootActivity(activity: SummarizedActivity): boolean {
   return PACED_ACTIVITY.test(activity.activityType.typeKey);
@@ -109,8 +110,12 @@ function powerMetrics(activity: SummarizedActivity) {
   }));
 }
 
+function isCyclingActivity(activity: SummarizedActivity): boolean {
+  return CYCLING_ACTIVITY.test(activity.activityType.typeKey);
+}
+
 function speedKmh(activity: SummarizedActivity): number | null {
-  if (!activity.distance || isFootActivity(activity)) return null;
+  if (!activity.distance || !isCyclingActivity(activity)) return null;
   return rounded(mapPresent(activity.averageSpeed, (speed) => speed * 3.6), 1);
 }
 
@@ -166,7 +171,8 @@ export function activityView(summary: SummarizedActivity, detail: ActivityDetail
               duration: formatDuration(mapPresent(set.duration, (ms) => ms / 1000)),
             })),
           },
-    moving_duration: formatDuration(summary.movingDuration),
+    moving_duration:
+      isFootActivity(summary) || isCyclingActivity(summary) ? formatDuration(summary.movingDuration) : null,
     elapsed_duration: formatDuration(summary.elapsedDuration),
     avg_speed_kmh: speedKmh(summary),
     event_type: summary.eventType?.typeKey ?? null,
