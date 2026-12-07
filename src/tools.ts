@@ -2,6 +2,7 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
+import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import { readinessReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
@@ -61,7 +62,73 @@ function missingDates(range: DateRange, present: Set<string>): string[] {
   return eachDate(range).filter((date) => date <= today && !present.has(date));
 }
 
-export function registerTools(server: McpServer, data: GarminData): void {
+const LOCAL_WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+const LOCAL_DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
+const LOCAL_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+const raceGoalInput = z.object({
+  name: z.string().trim().min(1).max(80).optional().describe("Optional label, e.g. the race name"),
+  date: isoDate.describe("Race day, YYYY-MM-DD"),
+  distance_km: z.number().positive().max(1000).describe("Race distance in km, e.g. 5, 10, 21.0975, 42.195"),
+  target_time: z
+    .string()
+    .refine((value) => parseDuration(value) !== null, "target_time must look like h:mm:ss or mm:ss")
+    .optional()
+    .describe("Optional goal finish time, h:mm:ss or mm:ss"),
+});
+
+function registerGoalTools(server: McpServer, goals: GoalStore): void {
+  server.registerTool(
+    "set_race_goal",
+    {
+      title: "Set race goal",
+      description:
+        "Saves a race goal (date, distance, optional target time and name) on this server only; nothing is written to Garmin. Returns it with its id, target pace and days to go.",
+      inputSchema: raceGoalInput,
+      annotations: LOCAL_WRITE,
+    },
+    ({ name, date, distance_km, target_time }) => {
+      const goal = goals.add({
+        name: name ?? null,
+        date,
+        distanceM: distance_km * 1000,
+        targetS: target_time === undefined ? null : parseDuration(target_time),
+      });
+      return json(raceGoalView(goal, todayInMadrid()));
+    },
+  );
+
+  server.registerTool(
+    "list_race_goals",
+    {
+      title: "List race goals",
+      description: "Saved race goals, split into upcoming (with days to go) and past, each with target time and pace.",
+      annotations: LOCAL_READ,
+    },
+    () => {
+      const today = todayInMadrid();
+      const views = goals.all().map((goal) => raceGoalView(goal, today));
+      return json({ upcoming: views.filter((goal) => goal.days_to_go >= 0), past: views.filter((goal) => goal.days_to_go < 0) });
+    },
+  );
+
+  server.registerTool(
+    "delete_race_goal",
+    {
+      title: "Delete race goal",
+      description: "Deletes one saved race goal by id (from list_race_goals).",
+      inputSchema: z.object({ id: z.number().int().positive().describe("Race goal id from list_race_goals") }),
+      annotations: LOCAL_DELETE,
+    },
+    ({ id }) => {
+      if (!goals.remove(id)) throw new Error(`There is no race goal ${String(id)}. Use list_race_goals to see goal ids.`);
+      return json({ deleted: id });
+    },
+  );
+}
+
+export function registerTools(server: McpServer, data: GarminData, goals: GoalStore): void {
+  registerGoalTools(server, goals);
   server.registerTool(
     "list_activities",
     {

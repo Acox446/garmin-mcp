@@ -11,6 +11,7 @@ import { CONSENT_PATH } from "./auth/consent-page.js";
 import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
+import type { GoalStore } from "./goals.js";
 import { registerTools } from "./tools.js";
 
 export const MCP_PATH = "/mcp";
@@ -52,11 +53,11 @@ function logMcpError(error: Error): void {
   console.error(`${new Date().toISOString()} MCP request failed:`, error);
 }
 
-function mcpHandler(data: GarminData) {
+function mcpHandler(data: GarminData, goals: GoalStore) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "garmin", version: "0.1.0" });
-      registerTools(server, data);
+      registerTools(server, data, goals);
       return server;
     },
     { onerror: logMcpError, maxSubscriptions: MAX_SUBSCRIPTIONS },
@@ -107,7 +108,12 @@ async function handleGithubCallback(provider: GithubOAuthProvider, req: Request,
   res.redirect(302, redirect.href);
 }
 
-export function createApp(config: ServerConfig, data: GarminData, provider: GithubOAuthProvider): Express {
+export function createApp(
+  config: ServerConfig,
+  data: GarminData,
+  goals: GoalStore,
+  provider: GithubOAuthProvider,
+): Express {
   const mcpUrl = new URL(MCP_PATH, config.publicUrl);
   const app = createMcpExpressApp({
     host: "127.0.0.1",
@@ -143,7 +149,7 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
       expectedResource: mcpUrl,
     }),
   );
-  const mcp = mcpHandler(data);
+  const mcp = mcpHandler(data, goals);
   app.all(MCP_PATH, (req, res, next) => {
     mcp(req, res, req.body).catch(next);
   });

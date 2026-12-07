@@ -79,6 +79,16 @@ const MIGRATIONS = [
   `
   UPDATE activities SET laps = NULL;
   `,
+  `
+  CREATE TABLE race_goals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    date TEXT NOT NULL,
+    distance_m REAL NOT NULL,
+    target_s INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Db {

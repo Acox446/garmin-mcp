@@ -6,6 +6,7 @@ import { databasePath, serverConfig } from "./config.js";
 import { GarminData } from "./data.js";
 import { openDatabase } from "./db.js";
 import { GarminClient } from "./garmin/client.js";
+import { GoalStore } from "./goals.js";
 import { readKeychainSecret } from "./keychain.js";
 import { Store } from "./store.js";
 
@@ -25,6 +26,6 @@ const provider = new GithubOAuthProvider({
   resourceUrl: new URL(MCP_PATH, config.publicUrl),
 });
 
-createApp(config, data, provider).listen(config.port, "127.0.0.1", () => {
+createApp(config, data, new GoalStore(db), provider).listen(config.port, "127.0.0.1", () => {
   console.log(`${new Date().toISOString()} Garmin MCP listening on http://127.0.0.1:${String(config.port)}`);
 });
