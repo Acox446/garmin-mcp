@@ -30,6 +30,7 @@ let base: string;
 beforeAll(async () => {
   const db = openDatabase(":memory:");
   const provider = new GithubOAuthProvider({
+    issuerUrl: new URL(new URL(PUBLIC_URL).origin),
     store: new OAuthStore(db),
     github: upstream,
     allowedGithubUserId: OWNER.id,
@@ -92,11 +93,16 @@ async function openConsent(clientId: string, codeChallenge: string): Promise<Con
   return { cookie, consentId, html, headers: response.headers };
 }
 
-function decide(screen: ConsentScreen, decision: "allow" | "deny", cookie = screen.cookie): Promise<Response> {
+function decide(
+  screen: ConsentScreen,
+  decision: "allow" | "deny",
+  cookie = screen.cookie,
+  origin = new URL(PUBLIC_URL).origin,
+): Promise<Response> {
   return fetch(`${base}/oauth/consent`, {
     method: "POST",
     redirect: "manual",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie },
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie, Origin: origin },
     body: new URLSearchParams({ consent_id: screen.consentId, decision }),
   });
 }
@@ -234,7 +240,18 @@ describe("dynamic client registration", () => {
   });
 });
 
+async function publishedIssuer(): Promise<string> {
+  return String((await json(await fetch(`${base}/.well-known/oauth-authorization-server`)))["issuer"]);
+}
+
 describe("authorization code flow", () => {
+  it("names this server as issuer in the redirect, as its metadata promises (RFC 9207)", async () => {
+    const metadata = await json(await fetch(`${base}/.well-known/oauth-authorization-server`));
+    expect(metadata["authorization_response_iss_parameter_supported"]).toBe(true);
+    const redirect = await authorizeAs(OWNER, await registeredClientId(), (await pkceChallenge()).code_challenge);
+    expect(redirect.searchParams.get("iss")).toBe(metadata["issuer"]);
+  });
+
   it("signs in the allowed GitHub user, issues tokens and serves /mcp", async () => {
     const clientId = String((await json(await register()))["client_id"]);
     const { code_verifier, code_challenge } = await pkceChallenge();
@@ -376,6 +393,12 @@ describe("consent", () => {
     const redirect = new URL(response.headers.get("location") ?? "");
     expect(redirect.searchParams.get("error")).toBe("access_denied");
     expect(redirect.searchParams.get("state")).toBe("client-state");
+    expect(redirect.searchParams.get("iss")).toBe(await publishedIssuer());
+  });
+
+  it("refuses a consent decision posted from another site", async () => {
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    expect((await decide(screen, "allow", screen.cookie, "https://attacker.example")).status).toBe(403);
   });
 
   it("rejects a consent decision from a browser that did not open the consent page", async () => {

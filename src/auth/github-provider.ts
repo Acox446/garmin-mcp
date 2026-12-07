@@ -38,16 +38,6 @@ function isAllowedRedirectUri(uri: string): boolean {
   return ALLOWED_REDIRECT_URIS.has(uri) || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
 }
 
-function clientRedirect(pending: PendingAuthorization, params: Record<string, string>): URL {
-  const redirect = new URL(pending.params.redirectUri);
-  for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
-  if (pending.params.state !== undefined) redirect.searchParams.set("state", pending.params.state);
-  return redirect;
-}
-
-function errorRedirect(pending: PendingAuthorization, error: AuthorizationServerError): URL {
-  return clientRedirect(pending, { error: error.errorCode, error_description: error.message });
-}
 
 export type UpstreamIdentity = {
   authorizeUrl(state: string, codeChallenge: string): URL;
@@ -55,6 +45,7 @@ export type UpstreamIdentity = {
 };
 
 type ProviderOptions = {
+  issuerUrl: URL;
   store: OAuthStore;
   github: UpstreamIdentity;
   allowedGithubUserId: number;
@@ -63,9 +54,11 @@ type ProviderOptions = {
 
 export class GithubOAuthProvider implements OAuthServerProvider {
   readonly clientsStore: OAuthRegisteredClientsStore;
+  readonly issuerUrl: URL;
 
   constructor(private readonly options: ProviderOptions) {
     const { store } = options;
+    this.issuerUrl = options.issuerUrl;
     this.clientsStore = {
       getClient: (clientId) => store.client(clientId),
       registerClient: (metadata) => {
@@ -118,7 +111,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   async decideConsent(consentId: string, browserSecret: string, allow: boolean): Promise<URL | undefined> {
     if (!allow) {
       const pending = this.options.store.takePending(consentId, browserSecret, false, Date.now());
-      return pending === undefined ? undefined : errorRedirect(pending, new AccessDeniedError("Access was denied"));
+      return pending === undefined ? undefined : this.#errorRedirect(pending, new AccessDeniedError("Access was denied"));
     }
     const pending = this.options.store.approvePending(consentId, browserSecret, Date.now());
     if (pending === undefined) return undefined;
@@ -133,18 +126,18 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   ): Promise<URL | undefined> {
     const pending = this.options.store.takePending(upstreamState, browserSecret, true, Date.now());
     if (pending === undefined) return undefined;
-    if (upstreamCode === undefined) return errorRedirect(pending, new AccessDeniedError("GitHub sign-in was cancelled"));
+    if (upstreamCode === undefined) return this.#errorRedirect(pending, new AccessDeniedError("GitHub sign-in was cancelled"));
 
     let user: GithubUser;
     try {
       user = await this.options.github.identify(upstreamCode, pending.upstreamVerifier);
     } catch (error) {
       console.error(`${new Date().toISOString()} GitHub login failed:`, error);
-      return errorRedirect(pending, new ServerError("GitHub sign-in failed"));
+      return this.#errorRedirect(pending, new ServerError("GitHub sign-in failed"));
     }
     if (user.id !== this.options.allowedGithubUserId) {
       console.warn(`${new Date().toISOString()} Denied sign-in for GitHub user ${user.login} (${String(user.id)})`);
-      return errorRedirect(pending, new AccessDeniedError(`GitHub user ${user.login} is not allowed`));
+      return this.#errorRedirect(pending, new AccessDeniedError(`GitHub user ${user.login} is not allowed`));
     }
 
     const code = newSecret();
@@ -160,7 +153,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       },
       Date.now() + CODE_TTL_MS,
     );
-    return clientRedirect(pending, { code });
+    return this.#clientRedirect(pending, { code });
   }
 
   challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {
@@ -226,6 +219,18 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   revokeToken(_client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {
     this.options.store.deleteToken(request.token);
     return Promise.resolve();
+  }
+
+  #clientRedirect(pending: PendingAuthorization, params: Record<string, string>): URL {
+    const redirect = new URL(pending.params.redirectUri);
+    for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
+    if (pending.params.state !== undefined) redirect.searchParams.set("state", pending.params.state);
+    redirect.searchParams.set("iss", this.issuerUrl.href);
+    return redirect;
+  }
+
+  #errorRedirect(pending: PendingAuthorization, error: AuthorizationServerError): URL {
+    return this.#clientRedirect(pending, { error: error.errorCode, error_description: error.message });
   }
 
   #resolveResource(requested: URL | undefined): string {

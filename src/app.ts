@@ -46,6 +46,12 @@ function handleError(error: unknown, req: Request, res: Response, next: NextFunc
   res.status(500).json({ error: "internal_error" });
 }
 
+const MAX_SUBSCRIPTIONS = 4;
+
+function logMcpError(error: Error): void {
+  console.error(`${new Date().toISOString()} MCP request failed:`, error);
+}
+
 function mcpHandler(data: GarminData) {
   const handler = createMcpHandler(
     () => {
@@ -53,9 +59,9 @@ function mcpHandler(data: GarminData) {
       registerTools(server, data);
       return server;
     },
-    { responseMode: "json" },
+    { onerror: logMcpError, maxSubscriptions: MAX_SUBSCRIPTIONS },
   );
-  return toNodeHandler(handler);
+  return toNodeHandler(handler, { onerror: logMcpError });
 }
 
 function browserSecret(req: Request): string | undefined {
@@ -106,6 +112,7 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
   const app = createMcpExpressApp({
     host: "127.0.0.1",
     allowedHosts: ["127.0.0.1", "localhost", config.publicUrl.hostname],
+    allowedOrigins: [config.publicUrl.hostname, "claude.ai", "claude.com", "localhost", "127.0.0.1"],
   });
   app.set("trust proxy", "loopback");
   app.use(logRequests);
@@ -116,7 +123,7 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
   app.use(
     mcpAuthRouter({
       provider,
-      issuerUrl: new URL(config.publicUrl.origin),
+      issuerUrl: provider.issuerUrl,
       resourceServerUrl: mcpUrl,
       resourceName: "Garmin (personal)",
     }),
