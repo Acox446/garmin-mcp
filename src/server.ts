@@ -18,6 +18,7 @@ const github = new GithubOAuth(
   new URL(GITHUB_CALLBACK_PATH, config.publicUrl),
 );
 const provider = new GithubOAuthProvider({
+  issuerUrl: new URL(config.publicUrl.origin),
   store: new OAuthStore(db),
   github,
   allowedGithubUserId: config.allowedGithubUserId,

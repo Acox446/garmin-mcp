@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
-import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/sdk/shared/auth.js";
+import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/core";
+import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Db } from "../db.js";
 
