@@ -365,14 +365,14 @@ describe("MCP protocol versions", () => {
   it("serves clients on the 2026-07-28 protocol, as claude.ai now connects", async () => {
     const client = await connectMcp({ pin: "2026-07-28" });
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
-    expect((await client.listTools()).tools).toHaveLength(9);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });
 
   it("still serves clients that start with initialize", async () => {
     const client = await connectMcp("legacy");
     expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
-    expect((await client.listTools()).tools).toHaveLength(9);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });
 });

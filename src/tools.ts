@@ -2,6 +2,7 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
+import { trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -18,6 +19,10 @@ const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-M
 const dateRange = z.object({
   start_date: isoDate.describe("First day, inclusive, YYYY-MM-DD in Europe/Madrid"),
   end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid; at most 92 days after start_date"),
+});
+
+const asOfDate = z.object({
+  date: isoDate.optional().describe("Day to evaluate, YYYY-MM-DD in Europe/Madrid; defaults to today"),
 });
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
@@ -182,6 +187,18 @@ export function registerTools(server: McpServer, data: GarminData): void {
       annotations: READ_ONLY,
     },
     async () => json((await data.heartRateZones()).map(hrZonesView)),
+  );
+
+  server.registerTool(
+    "get_training_load",
+    {
+      title: "Get training load",
+      description:
+        "Training load status on a day, computed from Garmin training load of all activities: fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load, low/moderate/high intensity split, and the last 14 days of daily load. notes says which numbers are not yet meaningful because history is short; method states every formula.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await trainingLoadReport(data, date ?? todayInMadrid())),
   );
 
   server.registerTool(
