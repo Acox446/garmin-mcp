@@ -42,12 +42,12 @@ All tools are read-only and return JSON. Dates are `YYYY-MM-DD` in Europe/Madrid
 
 | Tool | Returns |
 | --- | --- |
-| `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories |
-| `get_activity(id)` | Full summary, time per HR zone, strength sets/reps/weights, Garmin split summaries |
+| `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
+| `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries |
 | `get_activity_laps(id)` | Per lap from the FIT file: index, trigger (`manual`, `distance`, `time`, `sessionEnd`, …), duration, distance, pace, avg/max HR, cadence (spm for running) |
-| `get_sleep(start_date, end_date)` | Per night: total, deep, light, REM, awake, score, start/end |
-| `get_hrv(start_date, end_date)` | Nightly average HRV, Garmin status, and a computed 7-night rolling mean |
-| `get_daily_summary(start_date, end_date)` | Resting HR, stress, Body Battery, steps, intensity minutes |
+| `get_sleep(start_date, end_date)` | Per night: total, deep, light, REM, awake, score and its factors, start/end, breathing rate, sleep stress, average HR, awakenings, naps, Garmin's sleep need |
+| `get_hrv(start_date, end_date)` | Nightly average HRV, Garmin status, feedback and baseline band, and a computed 7-night rolling mean |
+| `get_daily_summary(start_date, end_date)` | Resting HR, stress and minutes per stress band, Body Battery and its charge/drain events, breathing rate, steps, intensity minutes, calories |
 | `get_vo2max(start_date, end_date)` | Daily VO2 max (running/generic, cycling) |
 | `get_hr_zones()` | Configured HR zones per sport |
 | `get_weekly_report(week_start)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks |
