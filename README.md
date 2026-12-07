@@ -11,11 +11,11 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                                                      │
                                                      ▼  http://127.0.0.1:8787
                               ┌──────────────── Node server (launchd, KeepAlive) ────────────────┐
-                              │ OAuth 2.1 authorization server (MCP SDK mcpAuthRouter)            │
+                              │ OAuth 2.1 authorization server (mcpAuthRouter, server-legacy)     │
                               │   /.well-known/oauth-authorization-server, /register (DCR),       │
                               │   /authorize (consent page) ─▶ GitHub OAuth App ─▶ callback,      │
                               │   /token (PKCE S256), /revoke                                     │
-                              │ Protected resource /mcp (Streamable HTTP, stateless, bearer auth) │
+                              │ /mcp: MCP 2026-07-28 + legacy clients, stateless, bearer auth     │
                               │   9 read-only tools ─▶ cache-first data layer                     │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
@@ -32,7 +32,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 | `src/store.ts`, `src/data.ts` | SQLite cache. Tools read SQLite first and fall back to the API. A day counts as cached only once it was fetched at least 7 days after it ended (Europe/Madrid), so late watch uploads and deleted activities are picked up and recent days are always live. Parsed laps are cached permanently. |
 | `src/fit.ts` | Unzips Garmin's original activity file and decodes lap messages with `@garmin/fitsdk`. |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | MCP tools and the JSON shapes they return. Coordinates, names, photos, URLs and owner fields are stripped. |
-| `src/auth/` | OAuth provider: DCR (only Claude and loopback redirect URIs), a consent page bound to the browser by a cookie, PKCE, rotating refresh tokens, and GitHub sign-in restricted to one user ID. |
+| `src/auth/` | OAuth provider, built on `mcpAuthRouter` from `@modelcontextprotocol/server-legacy` (SDK v2 moved the authorization-server helpers there; it is deprecated and frozen, so replace it with a dedicated OAuth server before SDK v3): DCR (only Claude and loopback redirect URIs), a consent page bound to the browser by a cookie, PKCE, rotating refresh tokens, and GitHub sign-in restricted to one user ID. |
 | `src/sync.ts` | Nightly sync. The first run backfills from the account's earliest activity. |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates, plus setup and secret scripts. |
 
