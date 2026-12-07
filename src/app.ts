@@ -17,7 +17,7 @@ function logRequests(req: Request, res: Response, next: NextFunction): void {
   const startedAt = performance.now();
   res.on("finish", () => {
     const ms = Math.round(performance.now() - startedAt);
-    console.log(`${new Date().toISOString()} ${req.method} ${req.path} ${String(res.statusCode)} ${String(ms)}ms`);
+    console.log(`${new Date().toISOString()} ${req.method} ${req.baseUrl}${req.path} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
 }
