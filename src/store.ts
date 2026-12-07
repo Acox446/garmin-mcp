@@ -29,17 +29,25 @@ export type StoredActivity = {
   laps: Lap[] | null;
 };
 
+const FINALITY_LAG_DAYS = 7;
+
 type ActivityRow = { summary: string; detail: string | null; laps: string | null };
 
 export class Store {
   constructor(private readonly db: Db) {}
 
-  upsertActivities(activities: SummarizedActivity[]): void {
+  replaceActivities({ start, end }: DateRange, activities: SummarizedActivity[]): void {
     const upsert = this.db.prepare(`
       INSERT INTO activities (id, start_date, summary) VALUES (?, ?, ?)
       ON CONFLICT (id) DO UPDATE SET start_date = excluded.start_date, summary = excluded.summary
     `);
+    const existing = this.db.prepare<[string, string], { id: number }>(
+      "SELECT id FROM activities WHERE start_date BETWEEN ? AND ?",
+    );
+    const remove = this.db.prepare("DELETE FROM activities WHERE id = ?");
     this.db.transaction(() => {
+      const returned = new Set(activities.map((activity) => activity.activityId));
+      for (const { id } of existing.all(start, end)) if (!returned.has(id)) remove.run(id);
       for (const activity of activities) {
         upsert.run(activity.activityId, madridDateOfGarminGmt(activity.startTimeGMT), JSON.stringify(activity));
       }
@@ -124,7 +132,8 @@ export class Store {
         .all(kind, range.start, range.end)
         .map((row) => [row.date, row.fetched_at]),
     );
-    const isFinal = (date: string): boolean => (fetchedAt.get(date) ?? 0) >= madridMidnight(addDays(date, 1));
+    const isFinal = (date: string): boolean =>
+      (fetchedAt.get(date) ?? 0) >= madridMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 
     const stale: DateRange[] = [];
     for (const date of eachDate(range)) {

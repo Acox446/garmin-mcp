@@ -13,12 +13,12 @@ function log(message: string): void {
   console.log(`${new Date().toISOString()} ${message}`);
 }
 
-async function syncRange(data: GarminData, range: DateRange): Promise<string[]> {
+async function syncRange(data: GarminData, range: DateRange, force: boolean): Promise<string[]> {
   log(`Syncing ${range.start}..${range.end}`);
-  const activities = await data.activities(range, true);
+  const activities = await data.activities(range, force);
   log(`  activities: ${String(activities.length)}`);
   for (const kind of Object.keys(DAILY_SCHEMAS) as DailyKind[]) {
-    log(`  ${kind}: ${String((await data.daily(kind, range, true)).length)}`);
+    log(`  ${kind}: ${String((await data.daily(kind, range, force)).length)}`);
   }
 
   const failures: string[] = [];
@@ -45,10 +45,10 @@ async function main(): Promise<void> {
     const first = await client.firstActivity();
     const start = first === undefined ? addDays(today, -(RECENT_DAYS - 1)) : madridDateOfGarminGmt(first.startTimeGMT);
     log(`First run: backfilling from ${start}`);
-    failures.push(...(await syncRange(data, { start, end: today })));
+    failures.push(...(await syncRange(data, { start, end: today }, false)));
     store.setState(BACKFILL_DONE, today);
   } else {
-    failures.push(...(await syncRange(data, { start: addDays(today, -(RECENT_DAYS - 1)), end: today })));
+    failures.push(...(await syncRange(data, { start: addDays(today, -(RECENT_DAYS - 1)), end: today }, true)));
   }
 
   if (failures.length > 0) {

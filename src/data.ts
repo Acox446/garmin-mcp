@@ -1,14 +1,10 @@
-import { madridDateOfGarminGmt, todayInMadrid, type DateRange } from "./dates.js";
+import { addDays, madridDateOfGarminGmt, splitDateRange, todayInMadrid, type DateRange } from "./dates.js";
 import { fitFromZip, parseLaps, type Lap } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
-import type { HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
+import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import { type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
 
-export class ActivityNotFoundError extends Error {
-  constructor(id: number) {
-    super(`Activity ${String(id)} was not found`);
-  }
-}
+type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
 function clampToToday(range: DateRange): DateRange | null {
   const today = todayInMadrid();
@@ -26,14 +22,16 @@ export class GarminData {
     const clamped = clampToToday(range);
     if (clamped === null) return [];
     await this.#refresh("activities", clamped, force, async (chunk) => {
-      this.store.upsertActivities(await this.client.searchActivities(chunk));
+      const padded = { start: addDays(chunk.start, -1), end: addDays(chunk.end, 1) };
+      this.store.replaceActivities(chunk, await this.client.searchActivities(padded));
     });
     return this.store.activitiesBetween(clamped);
   }
 
-  async activity(id: number): Promise<StoredActivity> {
-    const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
-    if (stored.detail !== null) return stored;
+  async activity(id: number): Promise<ActivityWithDetail> {
+    const stored = this.store.activity(id);
+    if (stored === undefined) return this.#fetchActivitySummary(id);
+    if (stored.detail !== null) return { ...stored, detail: stored.detail };
     const detail = await this.client.activity(id);
     this.store.setActivityDetail(id, detail);
     return { ...stored, detail };
@@ -62,12 +60,12 @@ export class GarminData {
     return this.store.activityIdsWithoutLaps(range);
   }
 
-  async #fetchActivitySummary(id: number): Promise<StoredActivity> {
+  async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
     const detail = await this.client.activity(id);
     const date = madridDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
-    if (stored === undefined) throw new ActivityNotFoundError(id);
+    if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);
     this.store.setActivityDetail(id, detail);
     return { ...stored, detail };
   }
@@ -104,10 +102,11 @@ export class GarminData {
     force: boolean,
     fetchRange: (range: DateRange) => Promise<void>,
   ): Promise<void> {
-    for (const stale of force ? [range] : this.store.staleRanges(kind, range)) {
+    const ranges = force ? [range] : this.store.staleRanges(kind, range);
+    for (const chunk of ranges.flatMap((stale) => splitDateRange(stale))) {
       const fetchedAt = Date.now();
-      await fetchRange(stale);
-      this.store.markFetched(kind, stale, fetchedAt);
+      await fetchRange(chunk);
+      this.store.markFetched(kind, chunk, fetchedAt);
     }
   }
 }

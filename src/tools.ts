@@ -58,7 +58,6 @@ export function registerTools(server: McpServer, data: GarminData): void {
     },
     async ({ id }) => {
       const { summary, detail } = await data.activity(id);
-      if (detail === null) throw new Error(`Activity ${String(id)} has no detail`);
       return json(activityView(summary, detail));
     },
   );
