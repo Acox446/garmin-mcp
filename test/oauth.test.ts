@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
 import pkceChallenge from "pkce-challenge";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { GithubOAuthProvider, type UpstreamIdentity } from "../src/auth/github-provider.js";
 import { OAuthStore } from "../src/auth/oauth-store.js";
@@ -193,6 +193,31 @@ describe("error responses", () => {
     expect(response.status).toBe(400);
     const body = await response.text();
     expect(body).toBe(JSON.stringify({ error: "bad_request" }));
+  });
+});
+
+describe("request log", () => {
+  async function loggedLine(url: string): Promise<string> {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await (await fetch(url)).text();
+      await vi.waitFor(() => {
+        expect(log).toHaveBeenCalled();
+      });
+      return String(log.mock.calls[0]?.[0]);
+    } finally {
+      log.mockRestore();
+    }
+  }
+
+  it("logs the requested path without its query string", async () => {
+    expect(await loggedLine(`${base}/nope?code=secret`)).toMatch(/ GET \/nope 404 \d+ms$/);
+  });
+
+  it("logs paths served by the SDK's routers as requested", async () => {
+    expect(await loggedLine(`${base}/.well-known/oauth-authorization-server`)).toMatch(
+      / GET \/\.well-known\/oauth-authorization-server 200 \d+ms$/,
+    );
   });
 });
 

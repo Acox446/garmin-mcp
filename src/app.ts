@@ -15,9 +15,10 @@ export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
 
 function logRequests(req: Request, res: Response, next: NextFunction): void {
   const startedAt = performance.now();
+  const { method, path } = req;
   res.on("finish", () => {
     const ms = Math.round(performance.now() - startedAt);
-    console.log(`${new Date().toISOString()} ${req.method} ${req.baseUrl}${req.path} ${String(res.statusCode)} ${String(ms)}ms`);
+    console.log(`${new Date().toISOString()} ${method} ${path} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
 }
