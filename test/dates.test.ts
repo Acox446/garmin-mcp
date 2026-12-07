@@ -71,6 +71,10 @@ describe("Europe/Madrid conversion", () => {
     expect(madridDateTime(parseGarminGmt("2026-07-15 06:30:00"))).toBe("2026-07-15T08:30:00+02:00");
   });
 
+  it("parses the activity-detail timestamp format too", () => {
+    expect(madridDateTime(parseGarminGmt("2026-12-06T23:30:00.0"))).toBe("2026-12-07T00:30:00+01:00");
+  });
+
   it("assigns a late-evening UTC time to the next Madrid day", () => {
     expect(madridDate(parseGarminGmt("2026-08-31 22:30:00"))).toBe("2026-09-01");
   });

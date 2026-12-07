@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 import { weeklyReport } from "../src/reports.js";
-import { activityListItem, hrvView, stripPrivateFields } from "../src/views.js";
+import { activityListItem, hrvView, metricFields } from "../src/views.js";
 
 function activity(overrides: Partial<SummarizedActivity> & Pick<SummarizedActivity, "activityId">): SummarizedActivity {
   return {
@@ -11,22 +11,27 @@ function activity(overrides: Partial<SummarizedActivity> & Pick<SummarizedActivi
   };
 }
 
-describe("stripPrivateFields", () => {
-  it("removes coordinates, names, photos and owner details at any depth", () => {
-    const detail = {
+describe("metricFields", () => {
+  it("keeps numeric metrics and known labels, dropping coordinates, free text and nested objects", () => {
+    const summary = {
       distance: 5000,
+      averageHR: 150,
+      isDecoDive: false,
       startLatitude: 49.4,
       endLongitude: 2.6,
+      startLat: 49.4,
       activityName: "Morning run",
-      locationName: "Somewhere",
-      ownerProfileImageUrlSmall: "https://example.com/me.jpg",
-      splitSummaries: [{ distance: 1000, startLatitude: 49.4, averageHR: 150 }],
-      nested: { photoUrl: "x", maxHR: 170 },
+      description: "Ran past my house",
+      startTimeLocal: "2026-12-06T12:33:10.0",
+      trainingEffectLabel: "AEROBIC_BASE",
+      unitOfPoolLength: { unitKey: "meter" },
+      photos: ["https://example.com/me.jpg"],
     };
-    expect(stripPrivateFields(detail)).toEqual({
+    expect(metricFields(summary)).toEqual({
       distance: 5000,
-      splitSummaries: [{ distance: 1000, averageHR: 150 }],
-      nested: { maxHR: 170 },
+      averageHR: 150,
+      isDecoDive: false,
+      trainingEffectLabel: "AEROBIC_BASE",
     });
   });
 });

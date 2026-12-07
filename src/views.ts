@@ -10,17 +10,21 @@ import type {
 } from "./garmin/schemas.js";
 import { formatPace, mapPresent, paceSecondsPerKm, round } from "./units.js";
 
-const PRIVATE_FIELD =
-  /latitude|longitude|position|polyline|name|image|photo|url|owner|uuid|userprofile|location|comment|like|starttime/i;
+const LOCATION_FIELD = /latitude|longitude|lat$|long$|lon$|position|location/i;
+const SAFE_TEXT_FIELDS = new Set([
+  "trainingEffectLabel",
+  "aerobicTrainingEffectMessage",
+  "anaerobicTrainingEffectMessage",
+  "splitType",
+]);
 
-export function stripPrivateFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripPrivateFields);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(([key, field]) => !PRIVATE_FIELD.test(key) && field !== null)
-      .map(([key, field]) => [key, stripPrivateFields(field)]),
-  );
+function isSafeMetric([key, value]: [string, unknown]): boolean {
+  if (typeof value === "number" || typeof value === "boolean") return !LOCATION_FIELD.test(key);
+  return typeof value === "string" && SAFE_TEXT_FIELDS.has(key);
+}
+
+export function metricFields(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(record).filter(isSafeMetric));
 }
 
 export function formatDuration(seconds: number | null | undefined): string | null {
@@ -92,8 +96,8 @@ export function activityView(summary: SummarizedActivity, detail: ActivityDetail
               duration: formatDuration(mapPresent(set.duration, (ms) => ms / 1000)),
             })),
           },
-    summary: stripPrivateFields(detail.summaryDTO),
-    splits: stripPrivateFields(detail.splitSummaries ?? []),
+    summary: metricFields(detail.summaryDTO),
+    splits: (detail.splitSummaries ?? []).map(metricFields),
   };
 }
 
