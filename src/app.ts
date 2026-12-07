@@ -3,8 +3,9 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import type { Express, NextFunction, Request, Response } from "express";
-import type { GithubOAuthProvider } from "./auth/github-provider.js";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
+import { CONSENT_PATH } from "./auth/consent-page.js";
+import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import { registerTools } from "./tools.js";
@@ -61,16 +62,46 @@ async function handleMcp(data: GarminData, req: Request, res: Response): Promise
   await transport.handleRequest(req, res, req.body);
 }
 
-async function handleGithubCallback(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
-  const { state, code } = req.query;
+function browserSecret(req: Request): string | undefined {
+  const cookie = req.headers.cookie
+    ?.split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${BROWSER_COOKIE}=`));
+  return cookie?.slice(BROWSER_COOKIE.length + 1);
+}
+
+function invalidAttempt(res: Response): void {
+  res.status(400).type("text/plain").send("This sign-in attempt is unknown or expired. Start again from Claude.");
+}
+
+async function handleConsent(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
+  const body = req.body as Record<string, unknown> | undefined;
+  const secret = browserSecret(req);
+  const consentId = body?.["consent_id"];
+  const decision = body?.["decision"];
   const redirect =
-    typeof state === "string"
-      ? await provider.completeUpstreamLogin(state, typeof code === "string" ? code : undefined)
+    secret !== undefined && typeof consentId === "string" && (decision === "allow" || decision === "deny")
+      ? await provider.decideConsent(consentId, secret, decision === "allow")
       : undefined;
   if (redirect === undefined) {
-    res.status(400).type("text/plain").send("This sign-in attempt is unknown or expired. Start again from Claude.");
+    invalidAttempt(res);
     return;
   }
+  res.redirect(302, redirect.href);
+}
+
+async function handleGithubCallback(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
+  const { state, code } = req.query;
+  const secret = browserSecret(req);
+  const redirect =
+    typeof state === "string" && secret !== undefined
+      ? await provider.completeUpstreamLogin(state, secret, typeof code === "string" ? code : undefined)
+      : undefined;
+  if (redirect === undefined) {
+    invalidAttempt(res);
+    return;
+  }
+  res.clearCookie(BROWSER_COOKIE, { path: "/oauth" });
   res.redirect(302, redirect.href);
 }
 
@@ -94,6 +125,9 @@ export function createApp(config: ServerConfig, data: GarminData, provider: Gith
       resourceName: "Garmin (personal)",
     }),
   );
+  app.post(CONSENT_PATH, express.urlencoded({ extended: false }), (req, res, next) => {
+    handleConsent(provider, req, res).catch(next);
+  });
   app.get(GITHUB_CALLBACK_PATH, (req, res, next) => {
     handleGithubCallback(provider, req, res).catch(next);
   });

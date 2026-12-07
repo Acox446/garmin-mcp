@@ -68,8 +68,9 @@ async function register(redirectUri = CLAUDE_CALLBACK): Promise<Response> {
   });
 }
 
-async function authorizeAs(user: { id: number; login: string }, clientId: string, codeChallenge: string): Promise<URL> {
-  upstream.nextUser = user;
+type ConsentScreen = { cookie: string; consentId: string; html: string; headers: Headers };
+
+async function openConsent(clientId: string, codeChallenge: string): Promise<ConsentScreen> {
   const authorize = new URL(`${base}/authorize`);
   for (const [key, value] of Object.entries({
     client_id: clientId,
@@ -82,14 +83,48 @@ async function authorizeAs(user: { id: number; login: string }, clientId: string
   })) {
     authorize.searchParams.set(key, value);
   }
-  const toGithub = await fetch(authorize, { redirect: "manual" });
+  const response = await fetch(authorize, { redirect: "manual" });
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  const cookie = (response.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+  const consentId = /name="consent_id" value="([^"]+)"/.exec(html)?.[1] ?? "";
+  return { cookie, consentId, html, headers: response.headers };
+}
+
+function decide(screen: ConsentScreen, decision: "allow" | "deny", cookie = screen.cookie): Promise<Response> {
+  return fetch(`${base}/oauth/consent`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie },
+    body: new URLSearchParams({ consent_id: screen.consentId, decision }),
+  });
+}
+
+function githubCallback(upstreamState: string, cookie: string): Promise<Response> {
+  return fetch(`${base}/oauth/github/callback?state=${upstreamState}&code=github-code`, {
+    redirect: "manual",
+    headers: { Cookie: cookie },
+  });
+}
+
+async function authorizeAs(user: { id: number; login: string }, clientId: string, codeChallenge: string): Promise<URL> {
+  upstream.nextUser = user;
+  const screen = await openConsent(clientId, codeChallenge);
+  const toGithub = await decide(screen, "allow");
   expect(toGithub.status).toBe(302);
   const upstreamState = new URL(toGithub.headers.get("location") ?? "").searchParams.get("state") ?? "";
-  const callback = await fetch(`${base}/oauth/github/callback?state=${upstreamState}&code=github-code`, {
-    redirect: "manual",
-  });
+  const callback = await githubCallback(upstreamState, screen.cookie);
   expect(callback.status).toBe(302);
   return new URL(callback.headers.get("location") ?? "");
+}
+
+async function registeredClientId(name = "Claude"): Promise<string> {
+  const response = await fetch(`${base}/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ redirect_uris: [CLAUDE_CALLBACK], client_name: name, token_endpoint_auth_method: "none" }),
+  });
+  return String((await json(response))["client_id"]);
 }
 
 function token(params: Record<string, string>): Promise<Response> {
@@ -257,5 +292,42 @@ describe("authorization code flow", () => {
   it("rejects a GitHub callback with an unknown state", async () => {
     const response = await fetch(`${base}/oauth/github/callback?state=forged&code=x`, { redirect: "manual" });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("consent", () => {
+  it("shows the client name escaped and cannot be framed", async () => {
+    const clientId = await registeredClientId("<script>alert(1)</script>");
+    const screen = await openConsent(clientId, (await pkceChallenge()).code_challenge);
+    expect(screen.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(screen.html).not.toContain("<script>");
+    expect(screen.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(screen.cookie).toMatch(/^garmin_mcp_auth=/);
+  });
+
+  it("returns access_denied to the client when the user denies", async () => {
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    const response = await decide(screen, "deny");
+    const redirect = new URL(response.headers.get("location") ?? "");
+    expect(redirect.searchParams.get("error")).toBe("access_denied");
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+  });
+
+  it("rejects a consent decision from a browser that did not open the consent page", async () => {
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    expect((await decide(screen, "allow", "garmin_mcp_auth=someone-else")).status).toBe(400);
+  });
+
+  it("rejects a GitHub callback arriving in a different browser than the one that consented", async () => {
+    upstream.nextUser = OWNER;
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    const toGithub = await decide(screen, "allow");
+    const upstreamState = new URL(toGithub.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    expect((await githubCallback(upstreamState, "garmin_mcp_auth=victim-browser")).status).toBe(400);
+  });
+
+  it("skips GitHub entirely until consent is given", async () => {
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    expect((await githubCallback(screen.consentId, screen.cookie)).status).toBe(400);
   });
 });

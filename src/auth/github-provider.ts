@@ -7,6 +7,7 @@ import {
   InvalidTargetError,
   InvalidTokenError,
   ServerError,
+  type OAuthError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import type { GithubUser } from "./github.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
@@ -17,9 +18,11 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { Response } from "express";
-import pkceChallenge from "pkce-challenge";
-import { newSecret, type Grant, type OAuthStore } from "./oauth-store.js";
+import pkceChallenge, { generateChallenge } from "pkce-challenge";
+import { CONSENT_PAGE_CSP, consentPage } from "./consent-page.js";
+import { newSecret, type Grant, type OAuthStore, type PendingAuthorization } from "./oauth-store.js";
 
+export const BROWSER_COOKIE = "garmin_mcp_auth";
 const PENDING_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -31,6 +34,17 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 function isAllowedRedirectUri(uri: string): boolean {
   const url = new URL(uri);
   return ALLOWED_REDIRECT_URIS.has(uri) || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+}
+
+function clientRedirect(pending: PendingAuthorization, params: Record<string, string>): URL {
+  const redirect = new URL(pending.params.redirectUri);
+  for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
+  if (pending.params.state !== undefined) redirect.searchParams.set("state", pending.params.state);
+  return redirect;
+}
+
+function errorRedirect(pending: PendingAuthorization, error: OAuthError): URL {
+  return clientRedirect(pending, { error: error.errorCode, error_description: error.message });
 }
 
 export type UpstreamIdentity = {
@@ -66,10 +80,12 @@ export class GithubOAuthProvider implements OAuthServerProvider {
 
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
     const resource = this.#resolveResource(params.resource);
-    const upstreamState = newSecret();
-    const { code_verifier, code_challenge } = await pkceChallenge();
+    const consentId = newSecret();
+    const browserSecret = newSecret();
+    const { code_verifier } = await pkceChallenge();
     this.options.store.savePending(
-      upstreamState,
+      consentId,
+      browserSecret,
       {
         clientId: client.client_id,
         upstreamVerifier: code_verifier,
@@ -83,38 +99,50 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       },
       Date.now() + PENDING_TTL_MS,
     );
-    res.redirect(302, this.options.github.authorizeUrl(upstreamState, code_challenge).href);
+    res.cookie(BROWSER_COOKIE, browserSecret, {
+      httpOnly: true,
+      secure: true,
+      sameSite: "lax",
+      path: "/oauth",
+      maxAge: PENDING_TTL_MS,
+    });
+    res
+      .status(200)
+      .set({ "Content-Security-Policy": CONSENT_PAGE_CSP, "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
+      .type("html")
+      .send(consentPage(client.client_name ?? "An unnamed client", params.redirectUri, consentId));
   }
 
-  async completeUpstreamLogin(upstreamState: string, upstreamCode: string | undefined): Promise<URL | undefined> {
-    const pending = this.options.store.takePending(upstreamState, Date.now());
-    if (pending === undefined) return undefined;
-
-    const redirect = new URL(pending.params.redirectUri);
-    if (pending.params.state !== undefined) redirect.searchParams.set("state", pending.params.state);
-    if (upstreamCode === undefined) {
-      const denied = new AccessDeniedError("GitHub sign-in was cancelled");
-      redirect.searchParams.set("error", denied.errorCode);
-      redirect.searchParams.set("error_description", denied.message);
-      return redirect;
+  async decideConsent(consentId: string, browserSecret: string, allow: boolean): Promise<URL | undefined> {
+    if (!allow) {
+      const pending = this.options.store.takePending(consentId, browserSecret, false, Date.now());
+      return pending === undefined ? undefined : errorRedirect(pending, new AccessDeniedError("Access was denied"));
     }
+    const pending = this.options.store.approvePending(consentId, browserSecret, Date.now());
+    if (pending === undefined) return undefined;
+    const challenge = await generateChallenge(pending.upstreamVerifier);
+    return this.options.github.authorizeUrl(consentId, challenge);
+  }
+
+  async completeUpstreamLogin(
+    upstreamState: string,
+    browserSecret: string,
+    upstreamCode: string | undefined,
+  ): Promise<URL | undefined> {
+    const pending = this.options.store.takePending(upstreamState, browserSecret, true, Date.now());
+    if (pending === undefined) return undefined;
+    if (upstreamCode === undefined) return errorRedirect(pending, new AccessDeniedError("GitHub sign-in was cancelled"));
 
     let user: GithubUser;
     try {
       user = await this.options.github.identify(upstreamCode, pending.upstreamVerifier);
     } catch (error) {
       console.error(`${new Date().toISOString()} GitHub login failed:`, error);
-      const failure = new ServerError("GitHub sign-in failed");
-      redirect.searchParams.set("error", failure.errorCode);
-      redirect.searchParams.set("error_description", failure.message);
-      return redirect;
+      return errorRedirect(pending, new ServerError("GitHub sign-in failed"));
     }
     if (user.id !== this.options.allowedGithubUserId) {
       console.warn(`${new Date().toISOString()} Denied sign-in for GitHub user ${user.login} (${String(user.id)})`);
-      const denied = new AccessDeniedError(`GitHub user ${user.login} is not allowed`);
-      redirect.searchParams.set("error", denied.errorCode);
-      redirect.searchParams.set("error_description", denied.message);
-      return redirect;
+      return errorRedirect(pending, new AccessDeniedError(`GitHub user ${user.login} is not allowed`));
     }
 
     const code = newSecret();
@@ -130,8 +158,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       },
       Date.now() + CODE_TTL_MS,
     );
-    redirect.searchParams.set("code", code);
-    return redirect;
+    return clientRedirect(pending, { code });
   }
 
   challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {

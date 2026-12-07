@@ -4,7 +4,7 @@ import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/sdk/shar
 import { z } from "zod";
 import type { Db } from "../db.js";
 
-export const grantSchema = z.object({
+const grantSchema = z.object({
   scopes: z.array(z.string()),
   resource: z.string(),
   githubUserId: z.number().int(),
@@ -12,7 +12,7 @@ export const grantSchema = z.object({
 export type Grant = z.infer<typeof grantSchema>;
 
 const codeGrantSchema = grantSchema.extend({ codeChallenge: z.string(), redirectUri: z.string() });
-export type CodeGrant = z.infer<typeof codeGrantSchema>;
+type CodeGrant = z.infer<typeof codeGrantSchema>;
 
 const pendingParamsSchema = z.object({
   redirectUri: z.string(),
@@ -21,10 +21,11 @@ const pendingParamsSchema = z.object({
   scopes: z.array(z.string()),
   resource: z.string(),
 });
-export type PendingParams = z.infer<typeof pendingParamsSchema>;
+type PendingParams = z.infer<typeof pendingParamsSchema>;
 
 export type PendingAuthorization = { clientId: string; params: PendingParams; upstreamVerifier: string };
-export type StoredToken = { kind: "access" | "refresh"; clientId: string; grant: Grant; expiresAt: number };
+type PendingRow = { client_id: string; params: string; upstream_verifier: string };
+type StoredToken = { kind: "access" | "refresh"; clientId: string; grant: Grant; expiresAt: number };
 
 export function newSecret(): string {
   return randomBytes(32).toString("base64url");
@@ -32,6 +33,14 @@ export function newSecret(): string {
 
 function hash(secret: string): string {
   return createHash("sha256").update(secret).digest("hex");
+}
+
+function toPending(row: PendingRow): PendingAuthorization {
+  return {
+    clientId: row.client_id,
+    params: pendingParamsSchema.parse(JSON.parse(row.params)),
+    upstreamVerifier: row.upstream_verifier,
+  };
 }
 
 export class OAuthStore {
@@ -48,27 +57,31 @@ export class OAuthStore {
     this.db.prepare("INSERT INTO oauth_clients (client_id, data) VALUES (?, ?)").run(client.client_id, JSON.stringify(client));
   }
 
-  savePending(upstreamState: string, pending: PendingAuthorization, expiresAt: number): void {
+  savePending(id: string, browserSecret: string, pending: PendingAuthorization, expiresAt: number): void {
     this.#deleteExpired();
     this.db
       .prepare(
-        "INSERT INTO oauth_pending_authorizations (upstream_state, client_id, params, upstream_verifier, expires_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO oauth_pending_authorizations (id, browser_hash, client_id, params, upstream_verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(upstreamState, pending.clientId, JSON.stringify(pending.params), pending.upstreamVerifier, expiresAt);
+      .run(id, hash(browserSecret), pending.clientId, JSON.stringify(pending.params), pending.upstreamVerifier, expiresAt);
   }
 
-  takePending(upstreamState: string, now: number): PendingAuthorization | undefined {
+  approvePending(id: string, browserSecret: string, now: number): PendingAuthorization | undefined {
     const row = this.db
-      .prepare<[string, number], { client_id: string; params: string; upstream_verifier: string }>(
-        "DELETE FROM oauth_pending_authorizations WHERE upstream_state = ? AND expires_at > ? RETURNING client_id, params, upstream_verifier",
+      .prepare<[string, string, number], PendingRow>(
+        "UPDATE oauth_pending_authorizations SET approved = 1 WHERE id = ? AND browser_hash = ? AND approved = 0 AND expires_at > ? RETURNING client_id, params, upstream_verifier",
       )
-      .get(upstreamState, now);
-    if (row === undefined) return undefined;
-    return {
-      clientId: row.client_id,
-      params: pendingParamsSchema.parse(JSON.parse(row.params)),
-      upstreamVerifier: row.upstream_verifier,
-    };
+      .get(id, hash(browserSecret), now);
+    return row === undefined ? undefined : toPending(row);
+  }
+
+  takePending(id: string, browserSecret: string, approved: boolean, now: number): PendingAuthorization | undefined {
+    const row = this.db
+      .prepare<[string, string, number, number], PendingRow>(
+        "DELETE FROM oauth_pending_authorizations WHERE id = ? AND browser_hash = ? AND approved = ? AND expires_at > ? RETURNING client_id, params, upstream_verifier",
+      )
+      .get(id, hash(browserSecret), approved ? 1 : 0, now);
+    return row === undefined ? undefined : toPending(row);
   }
 
   saveCode(code: string, clientId: string, grant: CodeGrant, expiresAt: number): void {

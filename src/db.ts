@@ -61,6 +61,18 @@ const MIGRATIONS = [
     expires_at INTEGER NOT NULL
   );
   `,
+  `
+  DROP TABLE oauth_pending_authorizations;
+  CREATE TABLE oauth_pending_authorizations (
+    id TEXT PRIMARY KEY,
+    browser_hash TEXT NOT NULL,
+    approved INTEGER NOT NULL DEFAULT 0,
+    client_id TEXT NOT NULL,
+    params TEXT NOT NULL,
+    upstream_verifier TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Db {
