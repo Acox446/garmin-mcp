@@ -124,7 +124,7 @@ export function registerTools(server: McpServer, data: GarminData): void {
     {
       title: "Get HRV",
       description:
-        `Nightly average HRV (ms) per night, Garmin's HRV status and weekly average, plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline (weekly average below low_below_ms is LOW; balanced_from_ms to balanced_to_ms is BALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },

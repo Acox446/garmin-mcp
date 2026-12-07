@@ -283,6 +283,12 @@ export function hrvView(nights: HrvSummary[], dates: string[]) {
       last_night_5min_high_ms: night?.lastNight5MinHigh ?? null,
       garmin_weekly_avg_ms: night?.weeklyAvg ?? null,
       status: night?.status ?? null,
+      garmin_feedback: night?.feedbackPhrase ?? null,
+      garmin_baseline: mapPresent(night?.baseline, (baseline) => ({
+        low_below_ms: baseline.lowUpper ?? null,
+        balanced_from_ms: baseline.balancedLow ?? null,
+        balanced_to_ms: baseline.balancedUpper ?? null,
+      })),
       rolling_7_night_mean_ms: window.length === 0 ? null : round(window.reduce((a, b) => a + b, 0) / window.length, 1),
       rolling_7_night_count: window.length,
     };

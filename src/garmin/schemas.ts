@@ -103,6 +103,8 @@ export const hrvSummarySchema = z.looseObject({
   weeklyAvg: num,
   lastNight5MinHigh: num,
   status: z.string().nullish(),
+  feedbackPhrase: z.string().nullish(),
+  baseline: z.looseObject({ lowUpper: num, balancedLow: num, balancedUpper: num }).nullish(),
 });
 export type HrvSummary = z.infer<typeof hrvSummarySchema>;
 

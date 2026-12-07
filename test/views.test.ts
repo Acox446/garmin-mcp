@@ -390,3 +390,28 @@ describe("dailySummaryView", () => {
     });
   });
 });
+
+describe("hrvView with Garmin's baseline", () => {
+  it("passes on Garmin's balanced range and feedback, or null while Garmin is still onboarding", () => {
+    const nights = [
+      {
+        calendarDate: "2026-12-07",
+        lastNightAvg: 71,
+        feedbackPhrase: "ONBOARDING_1",
+        baseline: null,
+      },
+      {
+        calendarDate: "2026-12-28",
+        lastNightAvg: 64,
+        feedbackPhrase: "HRV_BALANCED_2",
+        baseline: { lowUpper: 52, balancedLow: 58, balancedUpper: 74, markerValue: 0.41 },
+      },
+    ];
+    const [onboarding, balanced] = hrvView(nights, ["2026-12-07", "2026-12-28"]);
+    expect(onboarding).toMatchObject({ garmin_feedback: "ONBOARDING_1", garmin_baseline: null });
+    expect(balanced).toMatchObject({
+      garmin_feedback: "HRV_BALANCED_2",
+      garmin_baseline: { low_below_ms: 52, balanced_from_ms: 58, balanced_to_ms: 74 },
+    });
+  });
+});
