@@ -31,9 +31,11 @@ export class GarminData {
   async activity(id: number): Promise<ActivityWithDetail> {
     const stored = this.store.activity(id);
     if (stored === undefined) return this.#fetchActivitySummary(id);
-    if (stored.detail !== null) return { ...stored, detail: stored.detail };
+    const cached = this.store.finalDetail(id);
+    if (cached !== undefined) return { ...stored, detail: cached };
+    const fetchedAt = Date.now();
     const detail = await this.client.activity(id);
-    this.store.setActivityDetail(id, detail);
+    this.store.setActivityDetail(id, detail, fetchedAt);
     return { ...stored, detail };
   }
 
@@ -61,12 +63,13 @@ export class GarminData {
   }
 
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
+    const fetchedAt = Date.now();
     const detail = await this.client.activity(id);
     const date = madridDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
     if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);
-    this.store.setActivityDetail(id, detail);
+    this.store.setActivityDetail(id, detail, fetchedAt);
     return { ...stored, detail };
   }
 

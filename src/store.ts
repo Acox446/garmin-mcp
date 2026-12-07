@@ -25,13 +25,16 @@ export type FetchKind = DailyKind | "activities";
 
 export type StoredActivity = {
   summary: SummarizedActivity;
-  detail: ActivityDetail | null;
   laps: Lap[] | null;
 };
 
 const FINALITY_LAG_DAYS = 7;
 
-type ActivityRow = { summary: string; detail: string | null; laps: string | null };
+function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
+  return (fetchedAt ?? 0) >= madridMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
+}
+
+type ActivityRow = { summary: string; laps: string | null };
 
 export class Store {
   constructor(private readonly db: Db) {}
@@ -65,14 +68,23 @@ export class Store {
 
   activity(id: number): StoredActivity | undefined {
     const row = this.db
-      .prepare<[number], ActivityRow>("SELECT summary, detail, laps FROM activities WHERE id = ?")
+      .prepare<[number], ActivityRow>("SELECT summary, laps FROM activities WHERE id = ?")
       .get(id);
     if (row === undefined) return undefined;
     return {
       summary: summarizedActivitySchema.parse(JSON.parse(row.summary)),
-      detail: row.detail === null ? null : activityDetailSchema.parse(JSON.parse(row.detail)),
       laps: row.laps === null ? null : (JSON.parse(row.laps) as Lap[]),
     };
+  }
+
+  finalDetail(id: number): ActivityDetail | undefined {
+    const row = this.db
+      .prepare<[number], { start_date: string; detail: string | null; detail_fetched_at: number | null }>(
+        "SELECT start_date, detail, detail_fetched_at FROM activities WHERE id = ?",
+      )
+      .get(id);
+    if (row === undefined || row.detail === null || !isFinal(row.start_date, row.detail_fetched_at)) return undefined;
+    return activityDetailSchema.parse(JSON.parse(row.detail));
   }
 
   activityIdsWithoutLaps({ start, end }: DateRange): number[] {
@@ -86,8 +98,10 @@ export class Store {
       .map((row) => row.id);
   }
 
-  setActivityDetail(id: number, detail: ActivityDetail): void {
-    this.db.prepare("UPDATE activities SET detail = ? WHERE id = ?").run(JSON.stringify(detail), id);
+  setActivityDetail(id: number, detail: ActivityDetail, fetchedAt: number): void {
+    this.db
+      .prepare("UPDATE activities SET detail = ?, detail_fetched_at = ? WHERE id = ?")
+      .run(JSON.stringify(detail), fetchedAt, id);
   }
 
   setActivityLaps(id: number, laps: Lap[]): void {
@@ -132,12 +146,9 @@ export class Store {
         .all(kind, range.start, range.end)
         .map((row) => [row.date, row.fetched_at]),
     );
-    const isFinal = (date: string): boolean =>
-      (fetchedAt.get(date) ?? 0) >= madridMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
-
     const stale: DateRange[] = [];
     for (const date of eachDate(range)) {
-      if (isFinal(date)) continue;
+      if (isFinal(date, fetchedAt.get(date))) continue;
       const last = stale.at(-1);
       if (last !== undefined && addDays(last.end, 1) === date) last.end = date;
       else stale.push({ start: date, end: date });

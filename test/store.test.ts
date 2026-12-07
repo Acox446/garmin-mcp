@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { madridMidnight } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
-import type { SummarizedActivity } from "../src/garmin/schemas.js";
+import type { ActivityDetail, SummarizedActivity } from "../src/garmin/schemas.js";
 import { Store } from "../src/store.js";
 
 const range = { start: "2026-12-01", end: "2026-12-05" };
@@ -66,5 +66,33 @@ describe("Store.replaceActivities", () => {
     const store = new Store(openDatabase(":memory:"));
     store.replaceActivities(range, [run(3, "2026-12-02 23:30:00")]);
     expect(store.activitiesBetween({ start: "2026-12-03", end: "2026-12-03" })).toHaveLength(1);
+  });
+});
+
+describe("Store.finalDetail", () => {
+  const detail = (rpe: number): ActivityDetail => ({
+    activityId: 7,
+    activityTypeDTO: { typeKey: "running" },
+    summaryDTO: { startTimeGMT: "2026-12-01T07:00:00.0", directWorkoutRpe: rpe },
+  });
+
+  function storeWithActivity(): Store {
+    const store = new Store(openDatabase(":memory:"));
+    store.replaceActivities(range, [
+      { activityId: 7, startTimeGMT: "2026-12-01 07:00:00", activityType: { typeKey: "running" } },
+    ]);
+    return store;
+  }
+
+  it("does not serve details fetched while the activity could still be edited", () => {
+    const store = storeWithActivity();
+    store.setActivityDetail(7, detail(50), madridMidnight("2026-12-02"));
+    expect(store.finalDetail(7)).toBeUndefined();
+  });
+
+  it("serves details fetched at least a week after the activity day", () => {
+    const store = storeWithActivity();
+    store.setActivityDetail(7, detail(60), madridMidnight("2026-12-09"));
+    expect(store.finalDetail(7)?.summaryDTO["directWorkoutRpe"]).toBe(60);
   });
 });
