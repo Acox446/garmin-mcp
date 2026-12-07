@@ -43,8 +43,11 @@ function km(meters: number | null | undefined): number | null {
   return meters ? round(meters / 1000, 2) : null;
 }
 
+const PACED_ACTIVITY = /run|walk|hik/;
+
 function activityPace(activity: SummarizedActivity): string | null {
-  return activity.distance ? formatPace(paceSecondsPerKm(activity.averageSpeed)) : null;
+  if (!activity.distance || !PACED_ACTIVITY.test(activity.activityType.typeKey)) return null;
+  return formatPace(paceSecondsPerKm(activity.averageSpeed));
 }
 
 export function hrZoneSeconds(activity: SummarizedActivity): number[] {

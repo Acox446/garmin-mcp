@@ -41,8 +41,7 @@ export function parseLaps(fit: Uint8Array): Lap[] {
 
   return (messages.lapMesgs ?? []).map((lap, position) => {
     const stepSport = STEP_SPORTS.has(String(lap.sport ?? messages.sessionMesgs?.[0]?.sport));
-    const speed = lap.enhancedAvgSpeed ?? lap.avgSpeed;
-    const pace = paceSecondsPerKm(speed);
+    const pace = stepSport ? paceSecondsPerKm(lap.enhancedAvgSpeed ?? lap.avgSpeed) : null;
     return {
       index: position + 1,
       trigger: lap.lapTrigger === undefined ? null : String(lap.lapTrigger),

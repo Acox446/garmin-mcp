@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Decoder, Encoder, Profile, Stream, type LapMesg, type SessionMesg } from "@garmin/fitsdk";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { fitFromZip, parseLaps } from "../src/fit.js";
@@ -39,6 +40,28 @@ describe("parseLaps on a real 14-lap run", () => {
   it("sums lap distances to the run's total", () => {
     const total = laps.reduce((sum, lap) => sum + (lap.distance_m ?? 0), 0);
     expect(total).toBeCloseTo(13085.7, 0);
+  });
+});
+
+function withSport(fit: Uint8Array, sport: NonNullable<LapMesg["sport"]>): Uint8Array {
+  const { messages } = new Decoder(Stream.fromByteArray(fit)).read();
+  const encoder = new Encoder();
+  for (const fileId of messages.fileIdMesgs ?? []) encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
+  for (const lap of messages.lapMesgs ?? []) {
+    const racketLap: LapMesg = { ...lap, sport };
+    encoder.onMesg(Profile.MesgNum["LAP"] ?? 0, racketLap);
+  }
+  for (const session of messages.sessionMesgs ?? []) {
+    const racketSession: SessionMesg = { ...session, sport };
+    encoder.onMesg(Profile.MesgNum["SESSION"] ?? 0, racketSession);
+  }
+  return encoder.close();
+}
+
+describe("parseLaps for sports without pace", () => {
+  it("leaves pace empty and reports cadence in rpm for a racket sport", () => {
+    const [lap] = parseLaps(withSport(runFit, "racket"));
+    expect(lap).toMatchObject({ avg_pace_s_per_km: null, avg_pace: null, cadence_unit: "rpm", avg_hr: 142 });
   });
 });
 

@@ -67,6 +67,24 @@ describe("activityListItem", () => {
   });
 });
 
+describe("activity pace", () => {
+  it("gives pace for running, walking and hiking types", () => {
+    for (const typeKey of ["running", "trail_running", "treadmill_running", "walking", "hiking"]) {
+      const item = activityListItem(
+        activity({ activityId: 1, activityType: { typeKey }, distance: 5000, averageSpeed: 2.5 }),
+      );
+      expect(item.avg_pace, typeKey).toBe("6:40/km");
+    }
+  });
+
+  it("omits pace for sports where it is meaningless, such as padel", () => {
+    const padel = activityListItem(
+      activity({ activityId: 2, activityType: { typeKey: "paddelball" }, distance: 480, averageSpeed: 0.099 }),
+    );
+    expect(padel).toMatchObject({ distance_km: 0.48, avg_pace: null });
+  });
+});
+
 describe("hrvView", () => {
   it("computes the rolling mean over the 7 calendar nights ending each date, skipping missing nights", () => {
     const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"];
