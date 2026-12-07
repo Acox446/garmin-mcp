@@ -20,7 +20,7 @@ const github = new GithubOAuth(
 const provider = new GithubOAuthProvider({
   store: new OAuthStore(db),
   github,
-  allowedGithubLogin: config.allowedGithubLogin,
+  allowedGithubUserId: config.allowedGithubUserId,
   resourceUrl: new URL(MCP_PATH, config.publicUrl),
 });
 

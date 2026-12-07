@@ -14,12 +14,14 @@ const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 const RESOURCE = "https://garmin.example.test/mcp";
 
 const upstream = {
-  nextLogin: "Acox446",
+  nextUser: { id: 12345678, login: "Acox446" },
   authorizeUrl: (state: string) => new URL(`https://github.example.test/authorize?state=${state}`),
-  login(): Promise<string> {
-    return Promise.resolve(this.nextLogin);
+  identify(): Promise<{ id: number; login: string }> {
+    return Promise.resolve(this.nextUser);
   },
-} satisfies UpstreamIdentity & { nextLogin: string };
+} satisfies UpstreamIdentity & { nextUser: { id: number; login: string } };
+
+const OWNER = { id: 12345678, login: "Acox446" };
 
 let server: Server;
 let base: string;
@@ -29,11 +31,11 @@ beforeAll(async () => {
   const provider = new GithubOAuthProvider({
     store: new OAuthStore(db),
     github: upstream,
-    allowedGithubLogin: "acox446",
+    allowedGithubUserId: OWNER.id,
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
-  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubLogin: "acox446" }, data, provider);
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, provider);
   await new Promise<void>((resolve) => {
     server = app.listen(0, "127.0.0.1", () => {
       resolve();
@@ -66,8 +68,8 @@ async function register(redirectUri = CLAUDE_CALLBACK): Promise<Response> {
   });
 }
 
-async function authorizeAs(login: string, clientId: string, codeChallenge: string): Promise<URL> {
-  upstream.nextLogin = login;
+async function authorizeAs(user: { id: number; login: string }, clientId: string, codeChallenge: string): Promise<URL> {
+  upstream.nextUser = user;
   const authorize = new URL(`${base}/authorize`);
   for (const [key, value] of Object.entries({
     client_id: clientId,
@@ -175,7 +177,7 @@ describe("authorization code flow", () => {
   it("signs in the allowed GitHub user, issues tokens and serves /mcp", async () => {
     const clientId = String((await json(await register()))["client_id"]);
     const { code_verifier, code_challenge } = await pkceChallenge();
-    const redirect = await authorizeAs("Acox446", clientId, code_challenge);
+    const redirect = await authorizeAs(OWNER, clientId, code_challenge);
     expect(redirect.origin + redirect.pathname).toBe(CLAUDE_CALLBACK);
     expect(redirect.searchParams.get("state")).toBe("client-state");
     const code = redirect.searchParams.get("code") ?? "";
@@ -228,10 +230,10 @@ describe("authorization code flow", () => {
     expect(reusedRefresh.status).toBe(400);
   });
 
-  it("denies any other GitHub user without issuing a code", async () => {
+  it("denies another GitHub account even if it took over the allowed login name", async () => {
     const clientId = String((await json(await register()))["client_id"]);
     const { code_challenge } = await pkceChallenge();
-    const redirect = await authorizeAs("someone-else", clientId, code_challenge);
+    const redirect = await authorizeAs({ id: 999, login: "Acox446" }, clientId, code_challenge);
     expect(redirect.searchParams.get("error")).toBe("access_denied");
     expect(redirect.searchParams.get("code")).toBeNull();
     expect(redirect.searchParams.get("state")).toBe("client-state");
@@ -240,7 +242,7 @@ describe("authorization code flow", () => {
   it("refuses a token request for a different resource", async () => {
     const clientId = String((await json(await register()))["client_id"]);
     const { code_verifier, code_challenge } = await pkceChallenge();
-    const code = (await authorizeAs("Acox446", clientId, code_challenge)).searchParams.get("code") ?? "";
+    const code = (await authorizeAs(OWNER, clientId, code_challenge)).searchParams.get("code") ?? "";
     const response = await token({
       grant_type: "authorization_code",
       client_id: clientId,

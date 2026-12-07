@@ -21,8 +21,8 @@
     <string>__PORT__</string>
     <key>GARMIN_MCP_PUBLIC_URL</key>
     <string>__PUBLIC_URL__</string>
-    <key>GARMIN_MCP_ALLOWED_GITHUB_LOGIN</key>
-    <string>__GITHUB_LOGIN__</string>
+    <key>GARMIN_MCP_ALLOWED_GITHUB_USER_ID</key>
+    <string>__GITHUB_USER_ID__</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>

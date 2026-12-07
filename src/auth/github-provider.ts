@@ -8,6 +8,7 @@ import {
   InvalidTokenError,
   ServerError,
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import type { GithubUser } from "./github.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type {
@@ -34,13 +35,13 @@ function isAllowedRedirectUri(uri: string): boolean {
 
 export type UpstreamIdentity = {
   authorizeUrl(state: string, codeChallenge: string): URL;
-  login(code: string, codeVerifier: string): Promise<string>;
+  identify(code: string, codeVerifier: string): Promise<GithubUser>;
 };
 
 export type ProviderOptions = {
   store: OAuthStore;
   github: UpstreamIdentity;
-  allowedGithubLogin: string;
+  allowedGithubUserId: number;
   resourceUrl: URL;
 };
 
@@ -98,9 +99,9 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       return redirect;
     }
 
-    let login: string;
+    let user: GithubUser;
     try {
-      login = await this.options.github.login(upstreamCode, pending.upstreamVerifier);
+      user = await this.options.github.identify(upstreamCode, pending.upstreamVerifier);
     } catch (error) {
       console.error(`${new Date().toISOString()} GitHub login failed:`, error);
       const failure = new ServerError("GitHub sign-in failed");
@@ -108,8 +109,9 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       redirect.searchParams.set("error_description", failure.message);
       return redirect;
     }
-    if (login.toLowerCase() !== this.options.allowedGithubLogin.toLowerCase()) {
-      const denied = new AccessDeniedError(`GitHub user ${login} is not allowed`);
+    if (user.id !== this.options.allowedGithubUserId) {
+      console.warn(`${new Date().toISOString()} Denied sign-in for GitHub user ${user.login} (${String(user.id)})`);
+      const denied = new AccessDeniedError(`GitHub user ${user.login} is not allowed`);
       redirect.searchParams.set("error", denied.errorCode);
       redirect.searchParams.set("error_description", denied.message);
       return redirect;
@@ -122,7 +124,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       {
         scopes: pending.params.scopes,
         resource: pending.params.resource,
-        githubLogin: login,
+        githubUserId: user.id,
         codeChallenge: pending.params.codeChallenge,
         redirectUri: pending.params.redirectUri,
       },
@@ -153,8 +155,8 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     if (resource !== undefined && this.#resolveResource(resource) !== grant.resource) {
       throw new InvalidTargetError("resource does not match the authorization request");
     }
-    const { scopes, githubLogin } = grant;
-    return Promise.resolve(this.#issueTokens(client.client_id, { scopes, resource: grant.resource, githubLogin }));
+    const { scopes, githubUserId } = grant;
+    return Promise.resolve(this.#issueTokens(client.client_id, { scopes, resource: grant.resource, githubUserId }));
   }
 
   exchangeRefreshToken(
@@ -180,7 +182,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   verifyAccessToken(token: string): Promise<AuthInfo> {
     const stored = this.options.store.token(token, "access", Date.now());
     if (stored === undefined) throw new InvalidTokenError("Invalid or expired access token");
-    if (stored.grant.githubLogin.toLowerCase() !== this.options.allowedGithubLogin.toLowerCase()) {
+    if (stored.grant.githubUserId !== this.options.allowedGithubUserId) {
       throw new InvalidTokenError("Token owner is no longer allowed");
     }
     return Promise.resolve({

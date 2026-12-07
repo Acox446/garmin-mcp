@@ -6,7 +6,8 @@ const tokenResponseSchema = z.union([
   z.object({ access_token: z.string() }),
   z.object({ error: z.string(), error_description: z.string().optional() }),
 ]);
-const userSchema = z.object({ login: z.string() });
+const userSchema = z.object({ id: z.number().int(), login: z.string() });
+export type GithubUser = z.infer<typeof userSchema>;
 
 export class GithubOAuth {
   constructor(
@@ -26,7 +27,7 @@ export class GithubOAuth {
     return url;
   }
 
-  async login(code: string, codeVerifier: string): Promise<string> {
+  async identify(code: string, codeVerifier: string): Promise<GithubUser> {
     const accessToken = await this.#exchangeCode(code, codeVerifier);
     try {
       const response = await fetch("https://api.github.com/user", {
@@ -34,7 +35,7 @@ export class GithubOAuth {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (!response.ok) throw new Error(`GitHub /user failed with HTTP ${String(response.status)}`);
-      return userSchema.parse(await response.json()).login;
+      return userSchema.parse(await response.json());
     } finally {
       await this.#revoke(accessToken);
     }
@@ -60,6 +61,14 @@ export class GithubOAuth {
   }
 
   async #revoke(accessToken: string): Promise<void> {
+    try {
+      await this.#deleteToken(accessToken);
+    } catch (error) {
+      console.error(`${new Date().toISOString()} Revoking the GitHub token failed:`, error);
+    }
+  }
+
+  async #deleteToken(accessToken: string): Promise<void> {
     const basic = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString("base64");
     const response = await fetch(`https://api.github.com/applications/${this.clientId}/token`, {
       method: "DELETE",

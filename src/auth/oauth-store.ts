@@ -7,7 +7,7 @@ import type { Db } from "../db.js";
 export const grantSchema = z.object({
   scopes: z.array(z.string()),
   resource: z.string(),
-  githubLogin: z.string(),
+  githubUserId: z.number().int(),
 });
 export type Grant = z.infer<typeof grantSchema>;
 

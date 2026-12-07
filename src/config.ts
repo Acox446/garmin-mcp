@@ -16,15 +16,17 @@ export function databasePath(): string {
 export type ServerConfig = {
   port: number;
   publicUrl: URL;
-  allowedGithubLogin: string;
+  allowedGithubUserId: number;
 };
 
 export function serverConfig(): ServerConfig {
   const port = Number(requiredEnv("GARMIN_MCP_PORT"));
   if (!Number.isInteger(port) || port <= 0) throw new Error("GARMIN_MCP_PORT must be a positive integer");
+  const allowedGithubUserId = Number(requiredEnv("GARMIN_MCP_ALLOWED_GITHUB_USER_ID"));
+  if (!Number.isInteger(allowedGithubUserId)) throw new Error("GARMIN_MCP_ALLOWED_GITHUB_USER_ID must be an integer");
   return {
     port,
     publicUrl: new URL(requiredEnv("GARMIN_MCP_PUBLIC_URL")),
-    allowedGithubLogin: requiredEnv("GARMIN_MCP_ALLOWED_GITHUB_LOGIN"),
+    allowedGithubUserId,
   };
 }
