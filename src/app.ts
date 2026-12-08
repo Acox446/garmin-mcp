@@ -18,12 +18,25 @@ import { registerTools } from "./tools.js";
 export const MCP_PATH = "/mcp";
 export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
 
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+function rpcCall(body: unknown): string {
+  const method = field(body, "method");
+  if (typeof method !== "string") return "";
+  const params = field(body, "params");
+  const target = [field(params, "name"), field(params, "uri")].find((value) => typeof value === "string");
+  return typeof target === "string" ? ` ${method} ${target}` : ` ${method}`;
+}
+
 function logRequests(req: Request, res: Response, next: NextFunction): void {
   const startedAt = performance.now();
   const { method, path } = req;
   res.on("finish", () => {
     const ms = Math.round(performance.now() - startedAt);
-    console.log(`${new Date().toISOString()} ${method} ${path} ${String(res.statusCode)} ${String(ms)}ms`);
+    const call = rpcCall(req.body);
+    console.log(`${new Date().toISOString()} ${method} ${path}${call} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
 }
