@@ -9,7 +9,8 @@ import {
   activityListItem,
   activityView,
   dailySummaryView,
-  hrvView,
+  hrvDays,
+  hrvFetchRange,
   hrZonesView,
   sleepView,
   vo2maxView,
@@ -211,12 +212,11 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     },
     async (args) => {
       const range = toRange(args);
-      const withLeadIn = { start: addDays(range.start, -6), end: range.end };
-      const [nights, fresh] = await Promise.all([data.daily("hrv", withLeadIn), freshness(data, range)]);
+      const [nights, fresh] = await Promise.all([data.daily("hrv", hrvFetchRange(range)), freshness(data, range)]);
       return json({
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
-        days: hrvView(nights, eachDate(withLeadIn)).slice(6),
+        days: hrvDays(nights, range),
       });
     },
   );

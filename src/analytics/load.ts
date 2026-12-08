@@ -1,7 +1,7 @@
 import { addDays, eachDate, localDateOfGarminGmt, TIME_ZONE } from "../dates.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { round } from "../units.js";
-import { hrZoneSeconds } from "../views.js";
+import { totalZoneSeconds } from "../views.js";
 import { mean, populationSd } from "./stats.js";
 
 const CTL_DAYS = 42;
@@ -25,9 +25,7 @@ function exponentialAverage(loads: number[], days: number): number[] {
 }
 
 function intensity(activities: SummarizedActivity[]) {
-  const [z1 = 0, z2 = 0, z3 = 0, z4 = 0, z5 = 0] = activities
-    .map(hrZoneSeconds)
-    .reduce((totals, zones) => totals.map((total, index) => total + (zones[index] ?? 0)), [0, 0, 0, 0, 0]);
+  const [z1 = 0, z2 = 0, z3 = 0, z4 = 0, z5 = 0] = totalZoneSeconds(activities);
   const total = z1 + z2 + z3 + z4 + z5;
   const percent = (seconds: number) => (total === 0 ? null : round((seconds / total) * 100));
   return {
