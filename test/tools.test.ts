@@ -294,6 +294,7 @@ describe("get_running_performance with activity files to download", () => {
         return new Response("not an archive");
       }
       if (url.pathname.startsWith("/activitylist-service")) return Response.json(runs);
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
       return Response.json([]);
     });
     return { downloads: () => downloads };

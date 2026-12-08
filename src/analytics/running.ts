@@ -2,7 +2,7 @@ import { addDays, madridDateOfGarminGmt } from "../dates.js";
 import type { RunAnalysis } from "../fit.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { raceGoalView, type RaceGoal } from "../goals.js";
-import { formatPace, round } from "../units.js";
+import { formatPace, mapPresent, round } from "../units.js";
 import { formatDuration } from "../views.js";
 
 export const RUNNING_WINDOW_DAYS = 90;
@@ -10,6 +10,10 @@ const RUN_TYPE = /run/;
 const RIEGEL_EXPONENT = 1.06;
 const MIN_SOURCE_METERS = 5000;
 const MIN_TREND_MINUTES = 20;
+const MAX_STEADY_PACE_VARIABILITY_PCT = 15;
+const MIN_RESERVE_FRACTION = 0.5;
+const MAX_RESERVE_FRACTION = 0.95;
+const RESTING_OXYGEN_COST = 3.5;
 
 const EFFORTS = [
   { label: "1k", meters: 1000, field: "fastestSplit_1000" },
@@ -23,17 +27,20 @@ const EFFORTS = [
 const TRAINING_INTENSITY = { easySlow: 0.59, easyFast: 0.74, threshold: 0.88, interval: 0.975, repetition: 1.05 };
 
 const METHOD =
-  "Best efforts are the fastest Garmin split per distance across runs in the last 90 days. VDOT uses the Daniels-Gilbert formulas. Predictions come from the effort of 5 km or more with the highest VDOT (or the best shorter one if none): Riegel T2 = T1 × (D2/D1)^1.06 and the VDOT-equivalent race time, given as a range. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time. efficiency_trend lists runs with 20+ moving minutes: efficiency factor is speed in m/min per heartbeat, decoupling compares the two halves (see get_activity_laps).";
+  "Fitness is a VDOT (Daniels-Gilbert), taken from the first available of: race (the fastest run marked as a race in Garmin in the last 90 days), heart_rate (median over steady runs of 20+ moving minutes with pace variability up to 15% and 50-95% of heart-rate reserve: oxygen cost of the average pace divided by the heart-rate-reserve fraction, which approximates the VO2-reserve fraction, with resting VO2 3.5 ml/kg/min; it depends on max_hr_used and resting_hr_used), or training_floor (the best Garmin split of 5 km or more inside training runs treated as a race effort, which underestimates). Predictions are the VDOT-equivalent race times; Riegel (T2 = T1 × (D2/D1)^1.06) is added when the source is a race; training_floor shows the floor prediction next to each. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time. efficiency_trend lists runs with 20+ moving minutes: efficiency factor is speed in m/min per heartbeat, decoupling compares the two halves (see get_activity_laps).";
 
-type Effort = { label: string; meters: number; seconds: number; date: string; activityId: number; vdot: number };
+type Effort = { label: string; meters: number; seconds: number; date: string; activityId: number; fromRace: boolean; vdot: number };
+
+function oxygenCost(metersPerMinute: number): number {
+  return -4.6 + 0.182258 * metersPerMinute + 0.000104 * metersPerMinute ** 2;
+}
 
 export function vdot(meters: number, seconds: number): number {
   const minutes = seconds / 60;
-  const speed = meters / minutes;
-  const oxygenCost = -4.6 + 0.182258 * speed + 0.000104 * speed ** 2;
+  const cost = oxygenCost(meters / minutes);
   const sustainableFraction =
     0.8 + 0.1894393 * Math.exp(-0.012778 * minutes) + 0.2989558 * Math.exp(-0.1932605 * minutes);
-  return oxygenCost / sustainableFraction;
+  return cost / sustainableFraction;
 }
 
 export function raceTimeForVdot(target: number, meters: number): number {
@@ -51,8 +58,8 @@ export function riegel(seconds: number, fromMeters: number, toMeters: number): n
   return seconds * (toMeters / fromMeters) ** RIEGEL_EXPONENT;
 }
 
-function speedForOxygenCost(oxygenCost: number): number {
-  return (-0.182258 + Math.sqrt(0.182258 ** 2 + 4 * 0.000104 * (4.6 + oxygenCost))) / (2 * 0.000104);
+function speedForOxygenCost(cost: number): number {
+  return (-0.182258 + Math.sqrt(0.182258 ** 2 + 4 * 0.000104 * (4.6 + cost))) / (2 * 0.000104);
 }
 
 function paceAt(fraction: number, vdotValue: number): string | null {
@@ -73,6 +80,10 @@ export function trainingPaces(vdotValue: number) {
   };
 }
 
+function isRace(activity: SummarizedActivity): boolean {
+  return activity.eventType?.typeKey === "race";
+}
+
 function bestEfforts(runs: SummarizedActivity[]): Effort[] {
   return EFFORTS.flatMap(({ label, meters, field }) => {
     const candidates = runs.flatMap((run) => {
@@ -91,6 +102,7 @@ function bestEfforts(runs: SummarizedActivity[]): Effort[] {
         seconds: best.seconds,
         date: madridDateOfGarminGmt(best.run.startTimeGMT),
         activityId: best.run.activityId,
+        fromRace: isRace(best.run),
         vdot: vdot(meters, best.seconds),
       },
     ];
@@ -101,10 +113,44 @@ function highestVdot(efforts: Effort[]): Effort | null {
   return efforts.reduce<Effort | null>((best, effort) => (best === null || effort.vdot > best.vdot ? effort : best), null);
 }
 
-function predictionFor(source: Effort, meters: number) {
-  const byRiegel = riegel(source.seconds, source.meters, meters);
-  const byVdot = raceTimeForVdot(source.vdot, meters);
-  return { byRiegel, byVdot, middle: (byRiegel + byVdot) / 2, fast: Math.min(byRiegel, byVdot), slow: Math.max(byRiegel, byVdot) };
+function fastestRace(runs: SummarizedActivity[]) {
+  const races = runs.flatMap((run) =>
+    isRace(run) && run.distance && run.duration
+      ? [{ run, distance: run.distance, seconds: run.duration, vdot: vdot(run.distance, run.duration) }]
+      : [],
+  );
+  return races.reduce<(typeof races)[number] | null>((best, race) => (best === null || race.vdot > best.vdot ? race : best), null);
+}
+
+function median(values: number[]): number | null {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length === 0) return null;
+  return sorted.length % 2 === 1 ? (sorted[middle] ?? null) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
+
+export type HeartRateReference = { maxHr: number; restingHr: number };
+
+function heartRateEstimate(
+  runs: SummarizedActivity[],
+  analyses: Map<number, RunAnalysis | null>,
+  heartRate: HeartRateReference | null,
+) {
+  if (heartRate === null) return null;
+  const estimates = runs.flatMap((run) => {
+    const analysis = analyses.get(run.activityId);
+    const steady =
+      analysis &&
+      analysis.moving_minutes >= MIN_TREND_MINUTES &&
+      analysis.pace_variability_pct !== null &&
+      analysis.pace_variability_pct <= MAX_STEADY_PACE_VARIABILITY_PCT;
+    if (!steady || !run.averageSpeed || !run.averageHR) return [];
+    const reserve = (run.averageHR - heartRate.restingHr) / (heartRate.maxHr - heartRate.restingHr);
+    if (reserve < MIN_RESERVE_FRACTION || reserve > MAX_RESERVE_FRACTION) return [];
+    return [(oxygenCost(run.averageSpeed * 60) - RESTING_OXYGEN_COST) / reserve + RESTING_OXYGEN_COST];
+  });
+  const estimate = median(estimates);
+  return estimate === null ? null : { vdot: estimate, runs: estimates.length, ...heartRate };
 }
 
 type PerformanceInputs = {
@@ -112,6 +158,7 @@ type PerformanceInputs = {
   activities: SummarizedActivity[];
   goals: RaceGoal[];
   analyses: Map<number, RunAnalysis | null>;
+  heartRate: HeartRateReference | null;
 };
 
 function efficiencyTrend(runs: SummarizedActivity[], analyses: Map<number, RunAnalysis | null>) {
@@ -138,57 +185,93 @@ export function isAnalysableRun(activity: SummarizedActivity): boolean {
   return RUN_TYPE.test(activity.activityType.typeKey) && activity.manualActivity !== true;
 }
 
-export function runningPerformance({ asOf, activities, goals, analyses }: PerformanceInputs) {
+export function runningPerformance({ asOf, activities, goals, analyses, heartRate }: PerformanceInputs) {
   const start = addDays(asOf, -(RUNNING_WINDOW_DAYS - 1));
   const runs = activities.filter((activity) => {
     const date = madridDateOfGarminGmt(activity.startTimeGMT);
     return RUN_TYPE.test(activity.activityType.typeKey) && date >= start && date <= asOf;
   });
   const efforts = bestEfforts(runs);
-  const source = highestVdot(efforts.filter((effort) => effort.meters >= MIN_SOURCE_METERS)) ?? highestVdot(efforts);
+  const trainingEfforts = efforts.filter((effort) => !effort.fromRace);
+  const floor =
+    highestVdot(trainingEfforts.filter((effort) => effort.meters >= MIN_SOURCE_METERS)) ?? highestVdot(trainingEfforts);
+  const race = fastestRace(runs);
+  const fromHeartRate = heartRateEstimate(runs, analyses, heartRate);
+  const used = race !== null ? "race" : fromHeartRate !== null ? "heart_rate" : floor !== null ? "training_floor" : null;
+  const chosenVdot = race?.vdot ?? fromHeartRate?.vdot ?? floor?.vdot ?? null;
 
   const notes: string[] = [];
-  if (efforts.length === 0) notes.push("No runs with Garmin split times in the last 90 days.");
-  else {
-    notes.push("Best efforts are Garmin's fastest splits inside training runs, not races, so predictions are likely conservative.");
-    if (source !== null && source.meters < MIN_SOURCE_METERS) {
-      notes.push("No effort of 5 km or more yet; predictions come from a shorter effort and are less reliable.");
-    }
+  if (runs.length === 0) notes.push("No runs in the last 90 days.");
+  if (used === "heart_rate") {
+    notes.push(
+      `Predictions come from heart rate on steady runs and assume max HR ${String(heartRate?.maxHr)} and resting HR ${String(mapPresent(heartRate?.restingHr, (value) => round(value, 1)))}; if max HR is off, so are they. A race or an all-out time trial marked as a race in Garmin would be more reliable.`,
+    );
+  }
+  if (used === "training_floor") {
+    notes.push(
+      "Predictions come from the best split inside training runs, which is a floor: you can likely race faster. Steady runs with heart rate, or a run marked as a race, give a better estimate.",
+    );
   }
 
   return {
     as_of: asOf,
     window: { start, end: asOf },
-    runs_considered: runs.filter((run) => EFFORTS.some(({ field }) => Boolean(run[field]))).length,
+    runs_considered: runs.length,
+    fitness: {
+      used_for_predictions: used,
+      race:
+        race === null
+          ? null
+          : {
+              vdot: round(race.vdot, 1),
+              activity_id: race.run.activityId,
+              date: madridDateOfGarminGmt(race.run.startTimeGMT),
+              distance_km: round(race.distance / 1000, 2),
+              time: formatDuration(race.seconds),
+            },
+      heart_rate:
+        fromHeartRate === null
+          ? null
+          : {
+              vdot: round(fromHeartRate.vdot, 1),
+              runs: fromHeartRate.runs,
+              max_hr_used: fromHeartRate.maxHr,
+              resting_hr_used: round(fromHeartRate.restingHr, 1),
+            },
+      training_floor:
+        floor === null
+          ? null
+          : { vdot: round(floor.vdot, 1), distance: floor.label, time: formatDuration(floor.seconds), date: floor.date },
+    },
+    vdot: chosenVdot === null ? null : round(chosenVdot, 1),
+    predictions:
+      chosenVdot === null
+        ? []
+        : EFFORTS.filter(({ meters }) => meters >= MIN_SOURCE_METERS).map(({ label, meters }) => {
+            const seconds = raceTimeForVdot(chosenVdot, meters);
+            return {
+              distance: label,
+              time: formatDuration(seconds),
+              pace: paceOf(seconds, meters),
+              riegel: race === null ? null : formatDuration(riegel(race.seconds, race.distance, meters)),
+              training_floor: floor === null ? null : formatDuration(raceTimeForVdot(floor.vdot, meters)),
+            };
+          }),
+    training_paces: chosenVdot === null ? null : trainingPaces(chosenVdot),
     best_efforts: efforts.map((effort) => ({
       distance: effort.label,
       time: formatDuration(effort.seconds),
       pace: paceOf(effort.seconds, effort.meters),
       date: effort.date,
       activity_id: effort.activityId,
-      vdot: round(effort.vdot, 1),
+      from_race: effort.fromRace,
     })),
-    source: source === null ? null : { distance: source.label, time: formatDuration(source.seconds), date: source.date },
-    vdot: source === null ? null : round(source.vdot, 1),
-    predictions:
-      source === null
-        ? []
-        : EFFORTS.filter(({ meters }) => meters >= MIN_SOURCE_METERS).map(({ label, meters }) => {
-            const prediction = predictionFor(source, meters);
-            return {
-              distance: label,
-              riegel: formatDuration(prediction.byRiegel),
-              vdot: formatDuration(prediction.byVdot),
-              pace_range: `${String(paceOf(prediction.slow, meters))}-${String(paceOf(prediction.fast, meters))}`,
-            };
-          }),
-    training_paces: source === null ? null : trainingPaces(source.vdot),
     efficiency_trend: efficiencyTrend(runs, analyses),
     goals: goals
       .map((goal) => ({ goal, view: raceGoalView(goal, asOf) }))
       .filter(({ view }) => view.days_to_go >= 0)
       .map(({ goal, view }) => {
-        const predicted = source === null ? null : predictionFor(source, goal.distanceM).middle;
+        const predicted = chosenVdot === null ? null : raceTimeForVdot(chosenVdot, goal.distanceM);
         return {
           ...view,
           predicted_time: formatDuration(predicted),

@@ -294,7 +294,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get running performance",
       description:
-        "Running fitness from the last 90 days of runs: best efforts (Garmin's fastest 1k, mile, 5k, 10k, half and marathon splits with date, activity id and VDOT), current VDOT, predicted 5k/10k/half/marathon times by Riegel and by VDOT with a pace range, Daniels-style training paces (easy, marathon, threshold, interval, repetition), for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs, and an efficiency trend (efficiency factor and aerobic decoupling per run of 20+ minutes). Efforts come from training runs, not races.",
+        "Running fitness from the last 90 days. fitness gives a VDOT from up to three sources and which one predictions use: race (fastest run marked as a race in Garmin), heart_rate (from pace vs heart rate on steady runs; states the max and resting HR it assumes), or training_floor (best split inside training runs, which underestimates). Also predicted 5k/10k/half/marathon times with pace (plus Riegel when from a race, and the training-floor time for comparison), Daniels-style training paces, best efforts (Garmin's fastest splits, flagged when from a race), an efficiency/decoupling trend per run of 20+ minutes, and for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs. Garmin's own race predictor is not available in the API, so numbers can differ from the watch.",
       inputSchema: asOfDate,
       annotations: READ_ONLY,
     },

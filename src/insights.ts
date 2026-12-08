@@ -1,6 +1,12 @@
 import { trainingLoad } from "./analytics/load.js";
 import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
-import { isAnalysableRun, RUNNING_WINDOW_DAYS, runningPerformance } from "./analytics/running.js";
+import {
+  isAnalysableRun,
+  RUNNING_WINDOW_DAYS,
+  runningPerformance,
+  type HeartRateReference,
+} from "./analytics/running.js";
+import { mean, present } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
@@ -74,9 +80,25 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   return { analyses, notes };
 }
 
+const RESTING_HR_DAYS = 30;
+
+async function heartRateReference(data: GarminData, asOf: string): Promise<HeartRateReference | null> {
+  const [zones, days] = await Promise.all([
+    data.heartRateZones(),
+    data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf }),
+  ]);
+  const maxHr = (zones.find((zone) => zone.sport === "RUNNING") ?? zones.find((zone) => zone.sport === "DEFAULT"))
+    ?.maxHeartRateUsed;
+  const restingHr = mean(present(days.map((day) => day.heartRate?.restingValue)));
+  return maxHr && restingHr !== null ? { maxHr, restingHr } : null;
+}
+
 export async function runningReport(data: GarminData, goals: GoalStore, asOf: string) {
-  const activities = await data.activities({ start: addDays(asOf, -(RUNNING_WINDOW_DAYS - 1)), end: asOf });
+  const [activities, heartRate] = await Promise.all([
+    data.activities({ start: addDays(asOf, -(RUNNING_WINDOW_DAYS - 1)), end: asOf }),
+    heartRateReference(data, asOf),
+  ]);
   const { analyses, notes } = await runAnalyses(data, activities.filter(isAnalysableRun));
-  const report = runningPerformance({ asOf, activities, goals: goals.all(), analyses });
+  const report = runningPerformance({ asOf, activities, goals: goals.all(), analyses, heartRate });
   return { ...report, notes: [...report.notes, ...notes] };
 }
