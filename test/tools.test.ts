@@ -278,3 +278,42 @@ describe("analysis dates", () => {
     expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today/);
   });
 });
+
+describe("get_running_performance with activity files to download", () => {
+  function stubRuns(count: number): { downloads: () => number } {
+    let downloads = 0;
+    const runs = Array.from({ length: count }, (_, index) => ({
+      activityId: 1000 + index,
+      startTimeGMT: `${TODAY} 0${String(index % 10)}:00:00`,
+      activityType: { typeKey: "running" },
+      fastestSplit_1000: 300 + index,
+    }));
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/download-service")) {
+        downloads++;
+        return new Response("not an archive");
+      }
+      if (url.pathname.startsWith("/activitylist-service")) return Response.json(runs);
+      return Response.json([]);
+    });
+    return { downloads: () => downloads };
+  }
+
+  it("still answers when a run file cannot be read, and says so", async () => {
+    freezeMadridEvening();
+    stubRuns(1);
+    const result = await callJson("get_running_performance", {});
+    expect(result["best_efforts"]).toHaveLength(1);
+    expect(result["notes"]).toContain("1 run file could not be read, so it is missing from efficiency_trend.");
+  });
+
+  it("downloads at most 12 run files per call and reports the rest as pending", async () => {
+    freezeMadridEvening();
+    const garmin = stubRuns(15);
+    const result = await callJson("get_running_performance", {});
+    expect(garmin.downloads()).toBe(12);
+    expect(result["notes"]).toContain(
+      "3 runs are not analysed yet; the nightly sync parses them, or ask again to continue.",
+    );
+  });
+});

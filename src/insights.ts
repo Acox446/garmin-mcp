@@ -3,6 +3,7 @@ import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
 import { isAnalysableRun, RUNNING_WINDOW_DAYS, runningPerformance } from "./analytics/running.js";
 import type { GarminData } from "./data.js";
 import type { RunAnalysis } from "./fit.js";
+import type { SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, type DateRange } from "./dates.js";
 
@@ -24,8 +25,8 @@ export async function trainingLoadReport(data: GarminData, asOf: string) {
 
 export async function readinessReport(data: GarminData, asOf: string) {
   const window = { start: addDays(asOf, -(READINESS_WINDOW_DAYS - 1)), end: asOf };
-  const [load, hrv, sleep, days] = await Promise.all([
-    trainingLoadReport(data, asOf),
+  const load = await trainingLoadReport(data, asOf);
+  const [hrv, sleep, days] = await Promise.all([
     data.daily("hrv", window),
     data.daily("sleep", window),
     data.daily("daily_summary", window),
@@ -33,11 +34,49 @@ export async function readinessReport(data: GarminData, asOf: string) {
   return readiness({ asOf, historyStart: load.history_start, hrv, sleep, days, load });
 }
 
+const MAX_FILE_DOWNLOADS_PER_CALL = 12;
+const FILE_DOWNLOAD_CONCURRENCY = 4;
+
+function plural(count: number, one: string, many: string): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
+  const analyses = new Map<number, RunAnalysis | null>();
+  const missing: number[] = [];
+  for (const run of runs) {
+    const cached = data.cachedActivityFile(run.activityId);
+    if (cached === null) missing.push(run.activityId);
+    else analyses.set(run.activityId, cached.analysis);
+  }
+  const toDownload = missing.slice(-MAX_FILE_DOWNLOADS_PER_CALL).reverse();
+  let unreadable = 0;
+  for (let index = 0; index < toDownload.length; index += FILE_DOWNLOAD_CONCURRENCY) {
+    await Promise.all(
+      toDownload.slice(index, index + FILE_DOWNLOAD_CONCURRENCY).map(async (id) => {
+        try {
+          analyses.set(id, (await data.activityFile(id)).analysis);
+        } catch (error) {
+          unreadable++;
+          console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
+        }
+      }),
+    );
+  }
+  const notes: string[] = [];
+  if (unreadable > 0) {
+    notes.push(`${plural(unreadable, "run file", "run files")} could not be read, so ${unreadable === 1 ? "it is" : "they are"} missing from efficiency_trend.`);
+  }
+  const pending = missing.length - toDownload.length;
+  if (pending > 0) {
+    notes.push(`${plural(pending, "run is", "runs are")} not analysed yet; the nightly sync parses them, or ask again to continue.`);
+  }
+  return { analyses, notes };
+}
+
 export async function runningReport(data: GarminData, goals: GoalStore, asOf: string) {
   const activities = await data.activities({ start: addDays(asOf, -(RUNNING_WINDOW_DAYS - 1)), end: asOf });
-  const analyses = new Map<number, RunAnalysis | null>();
-  for (const run of activities.filter(isAnalysableRun)) {
-    analyses.set(run.activityId, (await data.activityFile(run.activityId)).analysis);
-  }
-  return runningPerformance({ asOf, activities, goals: goals.all(), analyses });
+  const { analyses, notes } = await runAnalyses(data, activities.filter(isAnalysableRun));
+  const report = runningPerformance({ asOf, activities, goals: goals.all(), analyses });
+  return { ...report, notes: [...report.notes, ...notes] };
 }

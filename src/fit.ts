@@ -44,8 +44,13 @@ function decode(fit: Uint8Array) {
   return messages;
 }
 
+type FitMessages = ReturnType<typeof decode>;
+
 export function parseLaps(fit: Uint8Array): Lap[] {
-  const messages = decode(fit);
+  return lapsFrom(decode(fit));
+}
+
+function lapsFrom(messages: FitMessages): Lap[] {
 
   return (messages.lapMesgs ?? []).map((lap, position) => {
     const stepSport = STEP_SPORTS.has(String(lap.sport ?? messages.sessionMesgs?.[0]?.sport));
@@ -68,8 +73,8 @@ export function parseLaps(fit: Uint8Array): Lap[] {
 export type ParsedActivityFile = { laps: Lap[]; analysis: RunAnalysis | null };
 
 export function parseActivityFile(zip: Uint8Array): ParsedActivityFile {
-  const fit = fitFromZip(zip);
-  return { laps: parseLaps(fit), analysis: analyseRun(fit) };
+  const messages = decode(fitFromZip(zip));
+  return { laps: lapsFrom(messages), analysis: analysisFrom(messages) };
 }
 
 export type RunAnalysis = {
@@ -124,7 +129,10 @@ function timeWeighted(segments: Segment[]) {
 }
 
 export function analyseRun(fit: Uint8Array): RunAnalysis | null {
-  const messages = decode(fit);
+  return analysisFrom(decode(fit));
+}
+
+function analysisFrom(messages: FitMessages): RunAnalysis | null {
   if (!STEP_SPORTS.has(String(messages.sessionMesgs?.[0]?.sport))) return null;
   const segments = movingSegments(messages.recordMesgs ?? []);
   const whole = timeWeighted(segments);
@@ -137,7 +145,7 @@ export function analyseRun(fit: Uint8Array): RunAnalysis | null {
       decoupling_pct: null,
       hr_drift_bpm: null,
       pace_variability_pct: null,
-      note: "No moving time with heart rate was recorded.",
+      note: "No moving records with both speed and heart rate, for example a treadmill run without speed or a run without heart rate.",
     };
   }
   const longEnough = whole.seconds >= MIN_DECOUPLING_S;

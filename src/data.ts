@@ -50,6 +50,10 @@ export class GarminData {
     return { ...refreshed, detail };
   }
 
+  cachedActivityFile(id: number): ParsedActivityFile | null {
+    return this.store.activity(id)?.file ?? null;
+  }
+
   async activityFile(id: number): Promise<ParsedActivityFile> {
     const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
     if (stored.file !== null) return stored.file;
