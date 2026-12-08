@@ -79,6 +79,23 @@ const MIGRATIONS = [
   `
   UPDATE activities SET laps = NULL;
   `,
+  `
+  CREATE TABLE race_goals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT,
+    date TEXT NOT NULL,
+    distance_m REAL NOT NULL,
+    target_s INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  `,
+  `
+  ALTER TABLE activities ADD COLUMN analysis TEXT;
+  ALTER TABLE activities ADD COLUMN file_parsed_at INTEGER;
+  `,
+  `
+  UPDATE activities SET analysis = NULL, file_parsed_at = NULL WHERE analysis <> 'null';
+  `,
 ];
 
 export function openDatabase(path: string): Db {

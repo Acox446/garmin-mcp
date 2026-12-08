@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { madridMidnight } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import type { ActivityDetail, SummarizedActivity } from "../src/garmin/schemas.js";
+import { GoalStore } from "../src/goals.js";
 import { Store } from "../src/store.js";
 
 const range = { start: "2026-12-01", end: "2026-12-05" };
@@ -101,16 +102,14 @@ describe("Store.finalDetail", () => {
 });
 
 describe("database migrations", () => {
-  it("clears laps parsed before pace was limited to foot sports so they are parsed again", () => {
+  it("applies each migration once, so reopening an existing database keeps its data", () => {
     const path = join(mkdtempSync(join(tmpdir(), "garmin-mcp-")), "garmin.db");
-    const before = openDatabase(path);
-    const padel = { activityId: 1, startTimeGMT: "2026-12-05 17:40:41", activityType: { typeKey: "paddelball" } };
-    before
-      .prepare("INSERT INTO activities (id, start_date, summary, laps) VALUES (1, '2026-12-05', ?, '[]')")
-      .run(JSON.stringify(padel));
-    before.pragma("user_version = 4");
-    before.close();
-    const store = new Store(openDatabase(path));
-    expect(store.activityIdsWithoutLaps({ start: "2026-12-05", end: "2026-12-05" })).toEqual([1]);
+    const first = openDatabase(path);
+    const version = first.pragma("user_version", { simple: true }) as number;
+    new GoalStore(first).add({ name: null, date: "2027-03-21", distanceM: 21097.5, targetS: null });
+    first.close();
+    const reopened = openDatabase(path);
+    expect(reopened.pragma("user_version", { simple: true })).toBe(version);
+    expect(new GoalStore(reopened).all()).toHaveLength(1);
   });
 });

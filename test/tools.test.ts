@@ -5,6 +5,7 @@ import { GarminData } from "../src/data.js";
 import { madridDateTime } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
+import { GoalStore } from "../src/goals.js";
 import { Store } from "../src/store.js";
 import { registerTools } from "../src/tools.js";
 
@@ -20,8 +21,9 @@ function stubGarmin(route: GarminRoute): void {
 
 async function connect(): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" });
-  const data = new GarminData(new Store(openDatabase(":memory:")), new GarminClient(() => Promise.resolve("key")));
-  registerTools(server, data);
+  const db = openDatabase(":memory:");
+  const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
+  registerTools(server, data, new GoalStore(db));
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "1" });
@@ -182,5 +184,138 @@ describe("get_activity on a recent activity", () => {
     expect(await typeOf()).toBe("other");
     typeKey = "paddelball";
     expect(await typeOf()).toBe("paddelball");
+  });
+});
+
+describe("analytics tools on a new account", () => {
+  it("report how much history there is and withhold verdicts until baselines exist", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({
+          data: [YESTERDAY, TODAY].map((calendarDate) => ({ calendarDate, includesWellnessData: true, heartRate: { restingValue: 50 } })),
+        });
+      }
+      if (url.pathname.startsWith("/hrv-service")) return new Response(null, { status: 204 });
+      return Response.json([]);
+    });
+    const load = await callJson("get_training_load", {});
+    expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 2, fitness_ctl: 0 });
+    const readiness = await callJson("get_readiness", { date: TODAY });
+    expect(readiness).toMatchObject({ as_of: TODAY, verdict: "insufficient_data", flags: [] });
+  });
+});
+
+describe("race goals", () => {
+  async function text(client: Client, name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    const result = await client.callTool({ name, arguments: args });
+    const [content] = result.content as { text: string }[];
+    return result.isError ? { error: content?.text } : (JSON.parse(content?.text ?? "null") as unknown);
+  }
+
+  it("saves a goal, lists it with a countdown and deletes it", async () => {
+    freezeMadridEvening();
+    const client = await connect();
+    const saved = await text(client, "set_race_goal", {
+      name: "Spring half",
+      date: "2027-03-21",
+      distance_km: 21.0975,
+      target_time: "1:45:00",
+    });
+    expect(saved).toMatchObject({ id: 1, name: "Spring half", date: "2027-03-21", distance_km: 21.098, target_time: "1:45:00" });
+    expect(await text(client, "list_race_goals")).toEqual({
+      upcoming: [
+        {
+          id: 1,
+          name: "Spring half",
+          date: "2027-03-21",
+          distance_km: 21.098,
+          target_time: "1:45:00",
+          target_pace: "4:59/km",
+          days_to_go: 104,
+        },
+      ],
+      past: [],
+    });
+    expect(await text(client, "delete_race_goal", { id: 1 })).toEqual({ deleted: 1 });
+    expect(await text(client, "list_race_goals")).toEqual({ upcoming: [], past: [] });
+  });
+
+  it("accepts a goal without a target time and rejects a malformed one", async () => {
+    freezeMadridEvening();
+    const client = await connect();
+    expect(await text(client, "set_race_goal", { date: "2027-01-10", distance_km: 10 })).toMatchObject({
+      name: null,
+      target_time: null,
+      target_pace: null,
+    });
+    expect(await text(client, "set_race_goal", { date: "2027-01-10", distance_km: 10, target_time: "fast" })).toMatchObject({
+      error: expect.stringMatching(/h:mm:ss/) as unknown,
+    });
+  });
+
+  it("refuses a target time that reads as minutes when hours were meant", async () => {
+    freezeMadridEvening();
+    const client = await connect();
+    expect(await text(client, "set_race_goal", { date: "2027-03-21", distance_km: 21.0975, target_time: "1:45" })).toMatchObject({
+      error: expect.stringMatching(/1:45:00/) as unknown,
+    });
+    expect(await text(client, "list_race_goals")).toEqual({ upcoming: [], past: [] });
+  });
+
+  it("says when a goal to delete does not exist", async () => {
+    const client = await connect();
+    expect(await text(client, "delete_race_goal", { id: 42 })).toMatchObject({
+      error: expect.stringMatching(/no race goal 42.*list_race_goals/i) as unknown,
+    });
+  });
+});
+
+describe("analysis dates", () => {
+  it("refuses a day after today", async () => {
+    freezeMadridEvening();
+    stubGarmin(() => Response.json([]));
+    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today/);
+  });
+});
+
+describe("get_running_performance with activity files to download", () => {
+  function stubRuns(count: number): { downloads: () => number } {
+    let downloads = 0;
+    const runs = Array.from({ length: count }, (_, index) => ({
+      activityId: 1000 + index,
+      startTimeGMT: `${TODAY} 0${String(index % 10)}:00:00`,
+      activityType: { typeKey: "running" },
+      fastestSplit_1000: 300 + index,
+    }));
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/download-service")) {
+        downloads++;
+        return new Response("not an archive");
+      }
+      if (url.pathname.startsWith("/activitylist-service")) return Response.json(runs);
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      return Response.json([]);
+    });
+    return { downloads: () => downloads };
+  }
+
+  it("still answers when a run file cannot be read, and says so", async () => {
+    freezeMadridEvening();
+    stubRuns(1);
+    const result = await callJson("get_running_performance", {});
+    expect(result["runs_considered"]).toBe(1);
+    expect(result["best_efforts"]).toEqual([]);
+    expect(result["notes"]).toContain("1 run file could not be read, so it is missing from best efforts and efficiency_trend.");
+  });
+
+  it("downloads at most 12 run files per call and reports the rest as pending", async () => {
+    freezeMadridEvening();
+    const garmin = stubRuns(15);
+    const result = await callJson("get_running_performance", {});
+    expect(garmin.downloads()).toBe(12);
+    expect(result["notes"]).toContain(
+      "3 runs are not analysed yet; the nightly sync parses them, or ask again to continue.",
+    );
   });
 });

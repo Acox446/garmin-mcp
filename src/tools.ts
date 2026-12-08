@@ -2,6 +2,8 @@ import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
+import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
+import { readinessReport, runningReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -18,6 +20,13 @@ const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-M
 const dateRange = z.object({
   start_date: isoDate.describe("First day, inclusive, YYYY-MM-DD in Europe/Madrid"),
   end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid; at most 92 days after start_date"),
+});
+
+const asOfDate = z.object({
+  date: isoDate
+    .refine((date) => date <= todayInMadrid(), "date cannot be after today (Europe/Madrid)")
+    .optional()
+    .describe("Day to evaluate, YYYY-MM-DD in Europe/Madrid, not after today; defaults to today"),
 });
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
@@ -56,7 +65,76 @@ function missingDates(range: DateRange, present: Set<string>): string[] {
   return eachDate(range).filter((date) => date <= today && !present.has(date));
 }
 
-export function registerTools(server: McpServer, data: GarminData): void {
+const LOCAL_WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+const LOCAL_DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
+const LOCAL_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+const FASTEST_PLAUSIBLE_PACE_S_PER_KM = 150;
+
+const raceGoalInput = z.object({
+  name: z.string().trim().min(1).max(80).optional().describe("Optional label, e.g. the race name"),
+  date: isoDate.describe("Race day, YYYY-MM-DD"),
+  distance_km: z.number().positive().max(1000).describe("Race distance in km, e.g. 5, 10, 21.0975, 42.195"),
+  target_time: z
+    .string()
+    .refine((value) => parseDuration(value) !== null, "target_time must look like h:mm:ss or mm:ss")
+    .optional()
+    .describe("Optional goal finish time, h:mm:ss or mm:ss"),
+});
+
+function registerGoalTools(server: McpServer, goals: GoalStore): void {
+  server.registerTool(
+    "set_race_goal",
+    {
+      title: "Set race goal",
+      description:
+        "Saves a race goal (date, distance, optional target time and name) on this server only; nothing is written to Garmin. Returns it with its id, target pace and days to go.",
+      inputSchema: raceGoalInput,
+      annotations: LOCAL_WRITE,
+    },
+    ({ name, date, distance_km, target_time }) => {
+      const targetS = target_time === undefined ? null : parseDuration(target_time);
+      if (targetS !== null && targetS / distance_km < FASTEST_PLAUSIBLE_PACE_S_PER_KM) {
+        throw new Error(
+          `target_time ${String(target_time)} for ${String(distance_km)} km would be faster than 2:30/km. Write hours as h:mm:ss, for example ${String(target_time)}:00.`,
+        );
+      }
+      const goal = goals.add({ name: name ?? null, date, distanceM: distance_km * 1000, targetS });
+      return json(raceGoalView(goal, todayInMadrid()));
+    },
+  );
+
+  server.registerTool(
+    "list_race_goals",
+    {
+      title: "List race goals",
+      description: "Saved race goals, split into upcoming (with days to go) and past, each with target time and pace.",
+      annotations: LOCAL_READ,
+    },
+    () => {
+      const today = todayInMadrid();
+      const views = goals.all().map((goal) => raceGoalView(goal, today));
+      return json({ upcoming: views.filter((goal) => goal.days_to_go >= 0), past: views.filter((goal) => goal.days_to_go < 0) });
+    },
+  );
+
+  server.registerTool(
+    "delete_race_goal",
+    {
+      title: "Delete race goal",
+      description: "Deletes one saved race goal by id (from list_race_goals).",
+      inputSchema: z.object({ id: z.number().int().positive().describe("Race goal id from list_race_goals") }),
+      annotations: LOCAL_DELETE,
+    },
+    ({ id }) => {
+      if (!goals.remove(id)) throw new Error(`There is no race goal ${String(id)}. Use list_race_goals to see goal ids.`);
+      return json({ deleted: id });
+    },
+  );
+}
+
+export function registerTools(server: McpServer, data: GarminData, goals: GoalStore): void {
+  registerGoalTools(server, goals);
   server.registerTool(
     "list_activities",
     {
@@ -91,13 +169,16 @@ export function registerTools(server: McpServer, data: GarminData): void {
   server.registerTool(
     "get_activity_laps",
     {
-      title: "Get activity laps",
+      title: "Get activity laps and run analysis",
       description:
-        "Per-lap splits parsed from the activity's original FIT file: index, lap trigger (manual, distance, time, sessionEnd, ...), duration, distance, average pace, average/max heart rate and average cadence.",
+        "Parsed from the activity's original FIT file. laps: index, lap trigger (manual, distance, time, sessionEnd, ...), duration, distance, average pace, average/max heart rate and average cadence. analysis (running, walking and hiking; null otherwise), weighted by time over moving periods: efficiency factor (speed in m/min per heartbeat), the same for each half, aerobic decoupling % between halves (under 5% steady, 5-10% moderate drift, over 10% large; only meaningful for steady efforts of 20+ minutes), heart-rate drift and pace variability % (high values mean intervals or stops, so decoupling does not apply), and best_efforts: the fastest time in seconds for each distance in meters (1k to marathon) over a stretch with no rest, a rest being 30+ seconds in a row covering distance slower than 9:00/km.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
-    async ({ id }) => json({ id, laps: await data.laps(id) }),
+    async ({ id }) => {
+      const { laps, analysis } = await data.activityFile(id);
+      return json({ id, laps, analysis });
+    },
   );
 
   server.registerTool(
@@ -182,6 +263,42 @@ export function registerTools(server: McpServer, data: GarminData): void {
       annotations: READ_ONLY,
     },
     async () => json((await data.heartRateZones()).map(hrZonesView)),
+  );
+
+  server.registerTool(
+    "get_training_load",
+    {
+      title: "Get training load",
+      description:
+        "Training load status on a day, computed from Garmin training load of all activities: fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load, low/moderate/high intensity split, and the last 14 days of daily load. notes says which numbers are not yet meaningful because history is short; method states every formula.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await trainingLoadReport(data, date ?? todayInMadrid())),
+  );
+
+  server.registerTool(
+    "get_readiness",
+    {
+      title: "Get readiness",
+      description:
+        "Morning readiness check for a day: a green/amber/red verdict (or insufficient_data while baselines build) with every flag and the rule behind it; personal baselines for HRV, resting HR, sleep hours, overnight breathing and stress (7-day mean vs the 60 days before, normal band ± 0.5 SD, status below/within/above); sleep debt against Garmin's sleep need over 7 and 14 nights and bedtime/wake-time regularity; an illness watch (resting HR up 2 days with HRV down or breathing up); and current form and load-spike status. Rule-based, not a medical assessment.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await readinessReport(data, date ?? todayInMadrid())),
+  );
+
+  server.registerTool(
+    "get_running_performance",
+    {
+      title: "Get running performance",
+      description:
+        "Running fitness from the last 90 days. fitness gives a VDOT from up to three sources and which one predictions use: race (fastest run marked as a race in Garmin; used whenever there is one), otherwise the higher of heart_rate (from pace vs heart rate on steady runs; states the max and resting HR it assumes) and best_effort (fastest continuous stretch of 5 km or more in any run). Also predicted 5k/10k/half/marathon times with pace (plus Riegel when from a race, and what heart rate and the best effort each predict on their own), Daniels-style training paces, best efforts per distance (fastest stretch with no rest inside, found in the activity files, so interval sessions count only for reps run without a break; flagged when from a race), an efficiency/decoupling trend per run of 20+ minutes, and for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs. Garmin's own race predictor is not available in the API, so numbers can differ from the watch.",
+      inputSchema: asOfDate,
+      annotations: READ_ONLY,
+    },
+    async ({ date }) => json(await runningReport(data, goals, date ?? todayInMadrid())),
   );
 
   server.registerTool(

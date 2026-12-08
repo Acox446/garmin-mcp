@@ -7,7 +7,7 @@ import {
   todayInMadrid,
   type DateRange,
 } from "./dates.js";
-import { fitFromZip, parseLaps, type Lap } from "./fit.js";
+import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import { type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
@@ -50,12 +50,16 @@ export class GarminData {
     return { ...refreshed, detail };
   }
 
-  async laps(id: number): Promise<Lap[]> {
+  cachedActivityFile(id: number): ParsedActivityFile | null {
+    return this.store.activity(id)?.file ?? null;
+  }
+
+  async activityFile(id: number): Promise<ParsedActivityFile> {
     const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
-    if (stored.laps !== null) return stored.laps;
-    const laps = parseLaps(fitFromZip(await this.client.activityFile(id)));
-    this.store.setActivityLaps(id, laps);
-    return laps;
+    if (stored.file !== null) return stored.file;
+    const file = parseActivityFile(await this.client.activityFile(id));
+    this.store.setActivityFile(id, file, Date.now());
+    return file;
   }
 
   async daily<K extends DailyKind>(kind: K, range: DateRange, force = false): Promise<DailyRecord<K>[]> {
@@ -76,8 +80,8 @@ export class GarminData {
     return this.client.heartRateZones();
   }
 
-  activityIdsWithoutLaps(range: DateRange): number[] {
-    return this.store.activityIdsWithoutLaps(range);
+  activityIdsToParse(range: DateRange): number[] {
+    return this.store.activityIdsToParse(range);
   }
 
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {

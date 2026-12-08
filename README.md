@@ -1,6 +1,6 @@
 # garmin-mcp
 
-A personal, read-only remote MCP server that gives claude.ai (web and mobile) access to my Garmin training and recovery data, including per-lap splits parsed from the original FIT files.
+A personal remote MCP server that gives claude.ai (web and mobile) access to my Garmin training and recovery data, including per-lap splits parsed from the original FIT files.
 
 It runs on a Mac mini, listens only on `127.0.0.1`, and is published through a Cloudflare named tunnel at `https://garmin.example.com/mcp`. claude.ai signs in with OAuth 2.1. Sign-in goes through GitHub, and only one GitHub account (`Acox446`, matched by its immutable user ID `12345678`) can get a token.
 
@@ -16,7 +16,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   /authorize (consent page) ─▶ GitHub OAuth App ─▶ callback,      │
                               │   /token (PKCE S256), /revoke                                     │
                               │ /mcp: MCP 2026-07-28 + legacy clients, stateless, bearer auth     │
-                              │   9 read-only tools ─▶ cache-first data layer                     │
+                              │   15 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
@@ -33,24 +33,30 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 | `src/fit.ts` | Unzips Garmin's original activity file and decodes lap messages with `@garmin/fitsdk`. |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | MCP tools and the JSON shapes they return. Coordinates, names, photos, URLs and owner fields are stripped. |
 | `src/auth/` | OAuth provider, built on `mcpAuthRouter` from `@modelcontextprotocol/server-legacy` (SDK v2 moved the authorization-server helpers there; it is deprecated and frozen, so replace it with a dedicated OAuth server before SDK v3): DCR (only Claude and loopback redirect URIs), a consent page bound to the browser by a cookie, PKCE, rotating refresh tokens, and GitHub sign-in restricted to one user ID. |
-| `src/sync.ts` | Nightly sync. The first run backfills from the account's earliest activity. |
+| `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance. Pure functions; every result states its method and says when history is too short. |
+| `src/goals.ts` | Race goals stored in SQLite (the only data the server writes). |
+| `src/sync.ts` | Nightly sync. The first run backfills from the account's earliest activity; each night it refetches the last 3 days and parses any activity file from the last 90 days not parsed yet. |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates, plus setup and secret scripts. |
 
 ## Tools
 
-All tools are read-only and return JSON. Dates are `YYYY-MM-DD` in Europe/Madrid, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call. Their results list `missing_dates` (requested days with no record), and when the range reaches yesterday or today they include `watch_data_through`: the time up to which the watch has uploaded today's data, or `null` if it has uploaded nothing today.
+Every tool reads Garmin data only; nothing is ever written to Garmin. The three race-goal tools store goals in this server's own database. Tools return JSON. Dates are `YYYY-MM-DD` in Europe/Madrid, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call. Their results list `missing_dates` (requested days with no record), and when the range reaches yesterday or today they include `watch_data_through`: the time up to which the watch has uploaded today's data, or `null` if it has uploaded nothing today.
 
 | Tool | Returns |
 | --- | --- |
 | `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
 | `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries |
-| `get_activity_laps(id)` | Per lap from the FIT file: index, trigger (`manual`, `distance`, `time`, `sessionEnd`, …), duration, distance, pace, avg/max HR, cadence (spm for running) |
+| `get_activity_laps(id)` | Run analysis (efficiency, aerobic decoupling, HR drift, pace variability) and per lap from the FIT file: index, trigger (`manual`, `distance`, `time`, `sessionEnd`, …), duration, distance, pace, avg/max HR, cadence (spm for running) |
 | `get_sleep(start_date, end_date)` | Per night: total, deep, light, REM, awake, score and its factors, start/end, breathing rate, sleep stress, average HR, awakenings, naps, Garmin's sleep need |
 | `get_hrv(start_date, end_date)` | Nightly average HRV, Garmin status, feedback and baseline band, and a computed 7-night rolling mean |
 | `get_daily_summary(start_date, end_date)` | Resting HR, stress and minutes per stress band, Body Battery and its charge/drain events, breathing rate, steps, intensity minutes, calories |
 | `get_vo2max(start_date, end_date)` | Daily VO2 max (running/generic, cycling) |
 | `get_hr_zones()` | Configured HR zones per sport |
 | `get_weekly_report(week_start)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks |
+| `get_training_load(date?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split, last 14 days of load |
+| `get_readiness(date?)` | Green/amber/red verdict with each flag's rule, personal baselines (HRV, resting HR, sleep, breathing, stress), sleep debt and regularity, illness watch |
+| `get_running_performance(date?)` | Rest-free best efforts from the activity files, VDOT, Riegel/VDOT race predictions (race, else the higher of heart rate and best effort), training paces, efficiency/decoupling trend, gap to each upcoming race goal |
+| `set_race_goal`, `list_race_goals`, `delete_race_goal` | Race goals (date, distance, optional target time and name), stored on this server |
 
 ## Secrets
 

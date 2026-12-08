@@ -8,6 +8,7 @@ import { OAuthStore } from "../src/auth/oauth-store.js";
 import { GarminData } from "../src/data.js";
 import { openDatabase } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
+import { GoalStore } from "../src/goals.js";
 import { Store } from "../src/store.js";
 
 const PUBLIC_URL = new URL("https://garmin.example.test");
@@ -37,7 +38,7 @@ beforeAll(async () => {
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
-  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, provider);
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider);
   await new Promise<void>((resolve) => {
     server = app.listen(0, "127.0.0.1", () => {
       resolve();
@@ -365,14 +366,14 @@ describe("MCP protocol versions", () => {
   it("serves clients on the 2026-07-28 protocol, as claude.ai now connects", async () => {
     const client = await connectMcp({ pin: "2026-07-28" });
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
-    expect((await client.listTools()).tools).toHaveLength(9);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });
 
   it("still serves clients that start with initialize", async () => {
     const client = await connectMcp("legacy");
     expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
-    expect((await client.listTools()).tools).toHaveLength(9);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });
 });

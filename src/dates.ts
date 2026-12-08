@@ -82,6 +82,11 @@ export function madridDateTime(epochMs: number): string {
   return `${year}-${month}-${day}T${hour}:${minute}:${second}${offset}`;
 }
 
+export function madridMinutesOfDay(epochMs: number): number {
+  const { hour, minute } = partsAt(epochMs);
+  return Number(hour) * 60 + Number(minute);
+}
+
 export function madridMidnight(date: string): number {
   const { offset } = partsAt(Date.parse(`${date}T00:00:00Z`));
   return Date.parse(`${date}T00:00:00${offset}`);
