@@ -18,7 +18,7 @@ import {
 
 const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
-const dateRange = z.object({
+export const dateRange = z.object({
   start_date: isoDate.describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}`),
   end_date: isoDate.describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date`),
 });
@@ -32,7 +32,7 @@ const asOfDate = z.object({
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
 
-const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
+export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
 function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
@@ -40,7 +40,7 @@ function json(value: unknown): CallToolResult {
 
 const MAX_RANGE_DAYS = 92;
 
-function toRange({ start_date, end_date }: { start_date: string; end_date: string }): DateRange {
+export function toRange({ start_date, end_date }: { start_date: string; end_date: string }): DateRange {
   if (start_date > end_date) throw new Error(`start_date ${start_date} is after end_date ${end_date}`);
   const range = { start: start_date, end: end_date };
   const days = dayCount(range);

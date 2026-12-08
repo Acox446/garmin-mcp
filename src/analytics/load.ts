@@ -36,7 +36,7 @@ function intensity(activities: SummarizedActivity[]) {
   };
 }
 
-export function trainingLoad({ asOf, historyStart, activities }: LoadInputs) {
+function loadHistory({ asOf, historyStart, activities }: LoadInputs) {
   const dates = historyStart > asOf ? [] : eachDate({ start: historyStart, end: asOf });
   const byDate = new Map<string, SummarizedActivity[]>();
   for (const activity of activities) {
@@ -46,8 +46,23 @@ export function trainingLoad({ asOf, historyStart, activities }: LoadInputs) {
   const loads = dates.map((date) =>
     (byDate.get(date) ?? []).reduce((sum, activity) => sum + (activity.activityTrainingLoad ?? 0), 0),
   );
-  const ctl = exponentialAverage(loads, CTL_DAYS);
-  const atl = exponentialAverage(loads, ATL_DAYS);
+  return { dates, byDate, loads, ctl: exponentialAverage(loads, CTL_DAYS), atl: exponentialAverage(loads, ATL_DAYS) };
+}
+
+export function dailyLoad(inputs: LoadInputs) {
+  const { dates, loads, ctl, atl } = loadHistory(inputs);
+  return dates.map((date, index) => ({
+    date,
+    load: round(loads[index] ?? 0, 1),
+    fitness_ctl: round(ctl[index] ?? 0, 1),
+    fatigue_atl: round(atl[index] ?? 0, 1),
+    form_tsb: round((ctl[index - 1] ?? 0) - (atl[index - 1] ?? 0), 1),
+  }));
+}
+
+export function trainingLoad(inputs: LoadInputs) {
+  const { asOf, historyStart } = inputs;
+  const { dates, byDate, loads, ctl, atl } = loadHistory(inputs);
   const last = dates.length - 1;
   const fitness = ctl[last] ?? 0;
   const fatigue = atl[last] ?? 0;

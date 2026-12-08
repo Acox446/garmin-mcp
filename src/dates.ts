@@ -36,6 +36,10 @@ export function eachDate({ start, end }: DateRange): string[] {
   return dates;
 }
 
+export function mondayOf(date: string): string {
+  return addDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+}
+
 export function splitDateRange({ start, end }: DateRange): DateRange[] {
   if (start > end) throw new RangeError(`Start date ${start} is after end date ${end}`);
   const chunks: DateRange[] = [];

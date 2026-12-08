@@ -38,7 +38,7 @@ beforeAll(async () => {
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
-  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider);
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider, "<!doctype html>");
   await new Promise<void>((resolve) => {
     server = app.listen(0, "127.0.0.1", () => {
       resolve();

@@ -1,4 +1,4 @@
-import { trainingLoad } from "./analytics/load.js";
+import { dailyLoad, trainingLoad } from "./analytics/load.js";
 import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
 import {
   isAnalysableRun,
@@ -27,6 +27,14 @@ async function historyStart(data: GarminData, asOf: string): Promise<string> {
 export async function trainingLoadReport(data: GarminData, asOf: string) {
   const [activities, start] = await Promise.all([data.activities(lookback(asOf)), historyStart(data, asOf)]);
   return trainingLoad({ asOf, historyStart: start, activities });
+}
+
+export async function dailyLoadReport(data: GarminData, range: DateRange) {
+  const [activities, start] = await Promise.all([data.activities(lookback(range.end)), historyStart(data, range.end)]);
+  return {
+    history_start: start,
+    days: dailyLoad({ asOf: range.end, historyStart: start, activities }).filter((day) => day.date >= range.start),
+  };
 }
 
 export async function readinessReport(data: GarminData, asOf: string) {
