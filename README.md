@@ -28,7 +28,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 | Path | Role |
 | --- | --- |
-| `src/garmin/` | Garmin Personal API client. Only endpoints from Garmin's official spec ([`docs/garmin-personal-api.openapi.json`](docs/garmin-personal-api.openapi.json)) are used. Ranges are split into chunks of at most 28 days. |
+| `src/garmin/` | Garmin Personal API client. Only endpoints from Garmin's official Personal API spec are used; the spec is not redistributed here (see Garmin Connect → Settings → Personal API). Ranges are split into chunks of at most 28 days. |
 | `src/store.ts`, `src/data.ts` | SQLite cache. Tools read SQLite first and fall back to the API. A day counts as cached only once it was fetched at least 7 days after it ended (Europe/Madrid), so late watch uploads and deleted activities are picked up and recent days are always live. Parsed laps are cached permanently. |
 | `src/fit.ts` | Unzips Garmin's original activity file and decodes lap messages with `@garmin/fitsdk`. |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | MCP tools and the JSON shapes they return. Coordinates, names, photos, URLs and owner fields are stripped. |
