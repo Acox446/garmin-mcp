@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CHARTS_URI, registerChartTools } from "../src/charts.js";
 import { GarminData } from "../src/data.js";
 import { localDateTime } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
@@ -19,11 +20,14 @@ function stubGarmin(route: GarminRoute): void {
   );
 }
 
+const CHART_HTML = "<!doctype html><title>charts</title>";
+
 async function connect(): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" });
   const db = openDatabase(":memory:");
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
   registerTools(server, data, new GoalStore(db));
+  registerChartTools(server, data, CHART_HTML);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "1" });
@@ -316,6 +320,110 @@ describe("get_running_performance with activity files to download", () => {
     expect(garmin.downloads()).toBe(12);
     expect(result["notes"]).toContain(
       "3 runs are not analysed yet; the nightly sync parses them, or ask again to continue.",
+    );
+  });
+});
+
+describe("chart tools", () => {
+  it("link each chart tool to the chart view, which the server serves as an MCP App", async () => {
+    const client = await connect();
+    const { tools } = await client.listTools();
+    const charts = tools.filter((tool) => tool.name.startsWith("show_"));
+    expect(charts.map((tool) => [tool.name, tool._meta?.["ui"]])).toEqual([
+      ["show_hrv_chart", { resourceUri: CHARTS_URI }],
+      ["show_training_load_chart", { resourceUri: CHARTS_URI }],
+      ["show_hr_zones_chart", { resourceUri: CHARTS_URI }],
+    ]);
+    const { contents } = await client.readResource({ uri: CHARTS_URI });
+    expect(contents).toEqual([{ uri: CHARTS_URI, mimeType: "text/html;profile=mcp-app", text: CHART_HTML }]);
+  });
+
+  it("return the plotted numbers to the view and, as text, to the model", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/activitylist-service")) {
+        return Response.json([
+          { activityId: 1, startTimeGMT: `${YESTERDAY} 07:00:00`, activityType: { typeKey: "running" }, hrTimeInZone_2: 1800 },
+        ]);
+      }
+      return Response.json([]);
+    });
+    const result = await (await connect()).callTool({
+      name: "show_hr_zones_chart",
+      arguments: { start_date: YESTERDAY, end_date: TODAY },
+    });
+    const expected = {
+      chart: "hr_zones",
+      start_date: YESTERDAY,
+      end_date: TODAY,
+      weeks: [
+        { week_start: "2026-11-30", days_in_range: 1, zone_minutes: [0, 30, 0, 0, 0] },
+        { week_start: "2026-12-07", days_in_range: 1, zone_minutes: [0, 0, 0, 0, 0] },
+      ],
+    };
+    expect(result.structuredContent).toEqual(expected);
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(expected) }]);
+  });
+
+  it("compute the first nights' 7-night mean from the nights before the range", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/hrv-service")) {
+        return Response.json({
+          hrvSummaries: [
+            { calendarDate: "2026-11-30", lastNightAvg: 40 },
+            { calendarDate: YESTERDAY, lastNightAvg: 60 },
+          ],
+        });
+      }
+      return Response.json({ data: [] });
+    });
+    const result = await (await connect()).callTool({
+      name: "show_hrv_chart",
+      arguments: { start_date: YESTERDAY, end_date: TODAY },
+    });
+    expect(result.structuredContent).toMatchObject({
+      nights: [
+        { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 50 },
+        { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: 60 },
+      ],
+    });
+  });
+
+  it("plot load only inside the range, with fitness built up from the first day of history", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({ data: [{ calendarDate: "2026-12-01", includesWellnessData: true }] });
+      }
+      if (url.pathname.startsWith("/activitylist-service")) {
+        return Response.json([
+          { activityId: 1, startTimeGMT: "2026-12-01 07:00:00", activityType: { typeKey: "running" }, activityTrainingLoad: 100 },
+        ]);
+      }
+      return Response.json([]);
+    });
+    const result = await (await connect()).callTool({
+      name: "show_training_load_chart",
+      arguments: { start_date: YESTERDAY, end_date: TODAY },
+    });
+    const chart = result.structuredContent as { history_start: string; days: { date: string; load: number; fitness_ctl: number }[] };
+    expect(chart.history_start).toBe("2026-12-01");
+    expect(chart.days.map((day) => day.date)).toEqual([YESTERDAY, TODAY]);
+    expect(chart.days[0]?.fitness_ctl).toBeGreaterThan(0);
+  });
+
+  it("refuse a range that ends after today", async () => {
+    freezeMadridEvening();
+    expect(await callError("show_training_load_chart", { start_date: YESTERDAY, end_date: "2026-12-08" })).toContain(
+      "end_date cannot be after today",
+    );
+  });
+
+  it("apply the same 92-day limit as the data tools", async () => {
+    freezeMadridEvening();
+    expect(await callError("show_training_load_chart", { start_date: "2026-01-01", end_date: "2026-12-01" })).toContain(
+      "at most 92 days",
     );
   });
 });

@@ -1,7 +1,7 @@
 import { addDays, eachDate, localDateOfGarminGmt, TIME_ZONE } from "../dates.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { round } from "../units.js";
-import { hrZoneSeconds } from "../views.js";
+import { totalZoneSeconds } from "../views.js";
 import { mean, populationSd } from "./stats.js";
 
 const CTL_DAYS = 42;
@@ -25,9 +25,7 @@ function exponentialAverage(loads: number[], days: number): number[] {
 }
 
 function intensity(activities: SummarizedActivity[]) {
-  const [z1 = 0, z2 = 0, z3 = 0, z4 = 0, z5 = 0] = activities
-    .map(hrZoneSeconds)
-    .reduce((totals, zones) => totals.map((total, index) => total + (zones[index] ?? 0)), [0, 0, 0, 0, 0]);
+  const [z1 = 0, z2 = 0, z3 = 0, z4 = 0, z5 = 0] = totalZoneSeconds(activities);
   const total = z1 + z2 + z3 + z4 + z5;
   const percent = (seconds: number) => (total === 0 ? null : round((seconds / total) * 100));
   return {
@@ -38,7 +36,7 @@ function intensity(activities: SummarizedActivity[]) {
   };
 }
 
-export function trainingLoad({ asOf, historyStart, activities }: LoadInputs) {
+function loadHistory({ asOf, historyStart, activities }: LoadInputs) {
   const dates = historyStart > asOf ? [] : eachDate({ start: historyStart, end: asOf });
   const byDate = new Map<string, SummarizedActivity[]>();
   for (const activity of activities) {
@@ -48,8 +46,23 @@ export function trainingLoad({ asOf, historyStart, activities }: LoadInputs) {
   const loads = dates.map((date) =>
     (byDate.get(date) ?? []).reduce((sum, activity) => sum + (activity.activityTrainingLoad ?? 0), 0),
   );
-  const ctl = exponentialAverage(loads, CTL_DAYS);
-  const atl = exponentialAverage(loads, ATL_DAYS);
+  return { dates, byDate, loads, ctl: exponentialAverage(loads, CTL_DAYS), atl: exponentialAverage(loads, ATL_DAYS) };
+}
+
+export function dailyLoad(inputs: LoadInputs) {
+  const { dates, loads, ctl, atl } = loadHistory(inputs);
+  return dates.map((date, index) => ({
+    date,
+    load: round(loads[index] ?? 0, 1),
+    fitness_ctl: round(ctl[index] ?? 0, 1),
+    fatigue_atl: round(atl[index] ?? 0, 1),
+    form_tsb: round((ctl[index - 1] ?? 0) - (atl[index - 1] ?? 0), 1),
+  }));
+}
+
+export function trainingLoad(inputs: LoadInputs) {
+  const { asOf, historyStart } = inputs;
+  const { dates, byDate, loads, ctl, atl } = loadHistory(inputs);
   const last = dates.length - 1;
   const fitness = ctl[last] ?? 0;
   const fatigue = atl[last] ?? 0;

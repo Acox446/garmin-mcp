@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createApp, GITHUB_CALLBACK_PATH, MCP_PATH } from "./app.js";
 import { GithubOAuth } from "./auth/github.js";
 import { GithubOAuthProvider } from "./auth/github-provider.js";
@@ -26,6 +27,8 @@ const provider = new GithubOAuthProvider({
   resourceUrl: new URL(MCP_PATH, config.publicUrl),
 });
 
-createApp(config, data, new GoalStore(db), provider).listen(config.port, "127.0.0.1", () => {
+const chartsHtml = readFileSync(new URL("./ui/charts.html", import.meta.url), "utf8");
+
+createApp(config, data, new GoalStore(db), provider, chartsHtml).listen(config.port, "127.0.0.1", () => {
   console.log(`${new Date().toISOString()} Garmin MCP listening on http://127.0.0.1:${String(config.port)}`);
 });

@@ -9,6 +9,7 @@ import { mcpAuthRouter } from "@modelcontextprotocol/server-legacy/auth";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { CONSENT_PATH } from "./auth/consent-page.js";
 import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
+import { registerChartTools } from "./charts.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import type { GoalStore } from "./goals.js";
@@ -17,12 +18,25 @@ import { registerTools } from "./tools.js";
 export const MCP_PATH = "/mcp";
 export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
 
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined;
+}
+
+function rpcCall(body: unknown): string {
+  const method = field(body, "method");
+  if (typeof method !== "string") return "";
+  const params = field(body, "params");
+  const target = [field(params, "name"), field(params, "uri")].find((value) => typeof value === "string");
+  return typeof target === "string" ? ` ${method} ${target}` : ` ${method}`;
+}
+
 function logRequests(req: Request, res: Response, next: NextFunction): void {
   const startedAt = performance.now();
   const { method, path } = req;
   res.on("finish", () => {
     const ms = Math.round(performance.now() - startedAt);
-    console.log(`${new Date().toISOString()} ${method} ${path} ${String(res.statusCode)} ${String(ms)}ms`);
+    const call = rpcCall(req.body);
+    console.log(`${new Date().toISOString()} ${method} ${path}${call} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
 }
@@ -53,11 +67,12 @@ function logMcpError(error: Error): void {
   console.error(`${new Date().toISOString()} MCP request failed:`, error);
 }
 
-function mcpHandler(data: GarminData, goals: GoalStore) {
+function mcpHandler(data: GarminData, goals: GoalStore, chartsHtml: string) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "garmin", version: "0.1.0" });
       registerTools(server, data, goals);
+      registerChartTools(server, data, chartsHtml);
       return server;
     },
     { onerror: logMcpError, maxSubscriptions: MAX_SUBSCRIPTIONS },
@@ -113,6 +128,7 @@ export function createApp(
   data: GarminData,
   goals: GoalStore,
   provider: GithubOAuthProvider,
+  chartsHtml: string,
 ): Express {
   const mcpUrl = new URL(MCP_PATH, config.publicUrl);
   const app = createMcpExpressApp({
@@ -149,7 +165,7 @@ export function createApp(
       expectedResource: mcpUrl,
     }),
   );
-  const mcp = mcpHandler(data, goals);
+  const mcp = mcpHandler(data, goals, chartsHtml);
   app.all(MCP_PATH, (req, res, next) => {
     mcp(req, res, req.body).catch(next);
   });

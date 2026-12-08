@@ -38,7 +38,7 @@ beforeAll(async () => {
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
-  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider);
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider, "<!doctype html>");
   await new Promise<void>((resolve) => {
     server = app.listen(0, "127.0.0.1", () => {
       resolve();
@@ -220,6 +220,22 @@ describe("request log", () => {
 
   it("logs the requested path without its query string", async () => {
     expect(await loggedLine(`${base}/nope?code=secret`)).toMatch(/ GET \/nope 404 \d+ms$/);
+  });
+
+  it("logs the MCP method and the tool or resource it targets, never the arguments", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const client = await connectMcp("legacy");
+      await client.readResource({ uri: "ui://garmin/charts.html" });
+      await client.callTool({ name: "show_hrv_chart", arguments: { start_date: "2030-01-01", end_date: "2030-01-02" } });
+      await client.close();
+      const lines = log.mock.calls.map(([line]) => String(line));
+      expect(lines.some((line) => / POST \/mcp resources\/read ui:\/\/garmin\/charts\.html 200 \d+ms$/.test(line))).toBe(true);
+      expect(lines.some((line) => / POST \/mcp tools\/call show_hrv_chart 200 \d+ms$/.test(line))).toBe(true);
+      expect(lines.join("\n")).not.toContain("2030-01-01");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("logs paths served by the SDK's routers as requested", async () => {

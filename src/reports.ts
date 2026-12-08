@@ -1,7 +1,7 @@
 import { addDays, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { mapPresent, round } from "./units.js";
-import { activityListItem, formatDuration, hrZoneSeconds } from "./views.js";
+import { activityListItem, formatDuration, totalZoneSeconds } from "./views.js";
 
 const RUN_TYPE = /run/;
 
@@ -58,9 +58,7 @@ export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv
     (longest, run) => ((run.duration ?? 0) > (longest?.duration ?? 0) ? run : longest),
     null,
   );
-  const zoneTotals = activities
-    .map(hrZoneSeconds)
-    .reduce((totals, zones) => totals.map((total, index) => total + (zones[index] ?? 0)), [0, 0, 0, 0, 0]);
+  const zoneTotals = totalZoneSeconds(activities);
   const avgSleepSeconds = mean(sleep.map((night) => night.sleepTimeSeconds));
   const avgSleepScore = mean(sleep.map((night) => night.sleepScores?.["overall"]?.value));
   const avgRestingHr = mean(dailySummaries.map((day) => day.heartRate?.restingValue));

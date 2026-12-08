@@ -1,4 +1,4 @@
-import { localDateOfGarminGmt, localDateTime, parseGarminGmt } from "./dates.js";
+import { addDays, eachDate, localDateOfGarminGmt, localDateTime, parseGarminGmt, type DateRange } from "./dates.js";
 import type {
   ActivityDetail,
   BodyBatteryEvent,
@@ -119,7 +119,7 @@ function speedKmh(activity: SummarizedActivity): number | null {
   return rounded(mapPresent(activity.averageSpeed, (speed) => speed * 3.6), 1);
 }
 
-export function hrZoneSeconds(activity: SummarizedActivity): number[] {
+function hrZoneSeconds(activity: SummarizedActivity): number[] {
   return [
     activity.hrTimeInZone_1,
     activity.hrTimeInZone_2,
@@ -127,6 +127,12 @@ export function hrZoneSeconds(activity: SummarizedActivity): number[] {
     activity.hrTimeInZone_4,
     activity.hrTimeInZone_5,
   ].map((seconds) => round(seconds ?? 0));
+}
+
+export function totalZoneSeconds(activities: SummarizedActivity[]): number[] {
+  return activities
+    .map(hrZoneSeconds)
+    .reduce((totals, zones) => totals.map((total, index) => total + (zones[index] ?? 0)), [0, 0, 0, 0, 0]);
 }
 
 export function activityListItem(activity: SummarizedActivity) {
@@ -289,6 +295,16 @@ function bodyBatteryEventView(event: BodyBatteryEvent) {
     impact: event.bodyBatteryImpact ?? null,
     feedback: garminText(event.shortFeedback),
   };
+}
+
+const HRV_ROLLING_LEAD_IN_DAYS = 6;
+
+export function hrvFetchRange(range: DateRange): DateRange {
+  return { start: addDays(range.start, -HRV_ROLLING_LEAD_IN_DAYS), end: range.end };
+}
+
+export function hrvDays(nights: HrvSummary[], range: DateRange) {
+  return hrvView(nights, eachDate(hrvFetchRange(range))).slice(HRV_ROLLING_LEAD_IN_DAYS);
 }
 
 export function hrvView(nights: HrvSummary[], dates: string[]) {
