@@ -13,6 +13,7 @@ Ask Claude things like:
 - *"Am I ready for a hard session today?"*
 - *"What 10k time am I in shape for, and how far am I from my spring half-marathon goal?"*
 - *"Show me the laps of yesterday's intervals and whether my heart rate drifted."*
+- *"Chart my HRV and training load for the last two months."*
 
 ## Features
 
@@ -28,6 +29,8 @@ Ask Claude things like:
   - **Race predictions** with Riegel alongside, **Daniels-style training paces**, and an **efficiency and aerobic-decoupling trend**.
 - **Race goals:** save a race's date, distance and target time; running performance then reports the predicted time, the gap to the target and the VDOT the target needs.
 
+**Charts in the conversation.** HRV trend, training load (fitness, fatigue and form) and weekly time in heart-rate zones render as interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inside Claude, with hover details, a data table, and light and dark themes.
+
 **Built to be left running.** A local SQLite cache answers most calls without touching Garmin. A nightly sync keeps it current, and recent days stay live until Garmin stops changing them.
 
 ## How it works
@@ -41,7 +44,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   discovery, dynamic client registration, consent page,          │
                               │   GitHub sign-in (one allowed user ID), PKCE, rotating tokens     │
                               │ /mcp: streamable HTTP, stateless, bearer auth                     │
-                              │   15 tools ─▶ cache-first data layer + analytics                  │
+                              │   18 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
@@ -77,6 +80,16 @@ Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and times
 | `get_readiness(date?)` | Green/amber/red verdict with each flag's rule, personal baselines, sleep debt and regularity, illness watch |
 | `get_running_performance(date?)` | Best efforts, VDOT and where it came from, race predictions, training paces, efficiency/decoupling trend, gap to each upcoming race goal |
 | `set_race_goal`, `list_race_goals`, `delete_race_goal` | Race goals (date, distance, optional target time and name), stored on this server |
+
+### Charts
+
+These tools take a range of up to 92 days ending no later than today, return the plotted numbers as JSON, and also render an interactive chart in Claude clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps); other clients get the numbers only. They share one view, `ui://garmin/charts.html`, a single self-contained HTML file built from `ui/`. It loads nothing from the network and takes its background, text colours and fonts from the host theme.
+
+| Tool | Chart |
+| --- | --- |
+| `show_hrv_chart(start_date, end_date)` | Nightly HRV dots, the 7-night mean, and Garmin's balanced range |
+| `show_training_load_chart(start_date, end_date)` | Daily load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below |
+| `show_hr_zones_chart(start_date, end_date)` | Minutes in each HR zone per Monday-to-Sunday week, across all activities |
 
 ### Garmin endpoints used
 
@@ -178,7 +191,7 @@ curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 
 npm test            # Vitest
 npm run typecheck
 npm run lint
-npm run build
+npm run build       # server to dist/, chart view to dist/ui/charts.html
 ```
 
 To run the server or sync outside launchd, set:
@@ -197,6 +210,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/store.ts`, `src/data.ts`, `src/db.ts` | SQLite cache, freshness rules and migrations |
 | `src/fit.ts` | FIT decoding: laps, run analysis, rest-free best efforts |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | MCP tools and the JSON they return |
+| `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |
 | `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance (pure functions) |
 | `src/goals.ts` | Race goals |
 | `src/sync.ts` | Nightly sync and backfill |
