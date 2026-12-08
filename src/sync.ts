@@ -1,7 +1,7 @@
 import { databasePath } from "./config.js";
 import { RUNNING_WINDOW_DAYS } from "./analytics/running.js";
 import { GarminData } from "./data.js";
-import { addDays, madridDateOfGarminGmt, todayInMadrid, type DateRange } from "./dates.js";
+import { addDays, localDateOfGarminGmt, localToday, type DateRange } from "./dates.js";
 import { openDatabase } from "./db.js";
 import { GarminClient } from "./garmin/client.js";
 import { readKeychainSecret } from "./keychain.js";
@@ -41,13 +41,13 @@ async function main(): Promise<void> {
   const store = new Store(openDatabase(databasePath()));
   const client = new GarminClient(() => readKeychainSecret("garmin-api-key"));
   const data = new GarminData(store, client);
-  const today = todayInMadrid();
+  const today = localToday();
 
   const runningWindow = { start: addDays(today, -(RUNNING_WINDOW_DAYS - 1)), end: today };
   let parseRange = runningWindow;
   if (store.state(BACKFILL_DONE) === undefined) {
     const first = await client.firstActivity();
-    const start = first === undefined ? addDays(today, -(RECENT_DAYS - 1)) : madridDateOfGarminGmt(first.startTimeGMT);
+    const start = first === undefined ? addDays(today, -(RECENT_DAYS - 1)) : localDateOfGarminGmt(first.startTimeGMT);
     log(`First run: backfilling from ${start}`);
     await syncRange(data, { start, end: today }, false);
     store.setState(BACKFILL_DONE, today);

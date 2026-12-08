@@ -1,4 +1,4 @@
-import { addDays, madridDateOfGarminGmt } from "../dates.js";
+import { addDays, localDateOfGarminGmt } from "../dates.js";
 import { EFFORT_DISTANCES, type RunAnalysis } from "../fit.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { raceGoalView, type RaceGoal } from "../goals.js";
@@ -96,7 +96,7 @@ function bestEfforts(runs: SummarizedActivity[], analyses: Map<number, RunAnalys
         label,
         meters,
         seconds: best.seconds,
-        date: madridDateOfGarminGmt(best.run.startTimeGMT),
+        date: localDateOfGarminGmt(best.run.startTimeGMT),
         activityId: best.run.activityId,
         fromRace: isRace(best.run),
         vdot: vdot(meters, best.seconds),
@@ -175,7 +175,7 @@ function efficiencyTrend(runs: SummarizedActivity[], analyses: Map<number, RunAn
       if (!analysis || analysis.moving_minutes < MIN_TREND_MINUTES) return [];
       return [
         {
-          date: madridDateOfGarminGmt(run.startTimeGMT),
+          date: localDateOfGarminGmt(run.startTimeGMT),
           activity_id: run.activityId,
           distance_km: run.distance ? round(run.distance / 1000, 2) : null,
           moving_minutes: analysis.moving_minutes,
@@ -195,7 +195,7 @@ export function isAnalysableRun(activity: SummarizedActivity): boolean {
 export function runningPerformance({ asOf, activities, goals, analyses, heartRate }: PerformanceInputs) {
   const start = addDays(asOf, -(RUNNING_WINDOW_DAYS - 1));
   const runs = activities.filter((activity) => {
-    const date = madridDateOfGarminGmt(activity.startTimeGMT);
+    const date = localDateOfGarminGmt(activity.startTimeGMT);
     return RUN_TYPE.test(activity.activityType.typeKey) && date >= start && date <= asOf;
   });
   const efforts = bestEfforts(runs, analyses);
@@ -234,7 +234,7 @@ export function runningPerformance({ asOf, activities, goals, analyses, heartRat
           : {
               vdot: round(race.vdot, 1),
               activity_id: race.run.activityId,
-              date: madridDateOfGarminGmt(race.run.startTimeGMT),
+              date: localDateOfGarminGmt(race.run.startTimeGMT),
               distance_km: round(race.distance / 1000, 2),
               time: formatDuration(race.seconds),
             },

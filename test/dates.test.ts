@@ -3,9 +3,9 @@ import {
   addDays,
   eachDate,
   isIsoDate,
-  madridDate,
-  madridDateTime,
-  madridMidnight,
+  localDate,
+  localDateTime,
+  localMidnight,
   parseGarminGmt,
   splitDateRange,
 } from "../src/dates.js";
@@ -59,21 +59,21 @@ describe("calendar helpers", () => {
 
 describe("Europe/Madrid conversion", () => {
   it("formats winter and summer times with the right offset", () => {
-    expect(madridDateTime(parseGarminGmt("2026-01-15 06:30:00"))).toBe("2026-01-15T07:30:00+01:00");
-    expect(madridDateTime(parseGarminGmt("2026-07-15 06:30:00"))).toBe("2026-07-15T08:30:00+02:00");
+    expect(localDateTime(parseGarminGmt("2026-01-15 06:30:00"))).toBe("2026-01-15T07:30:00+01:00");
+    expect(localDateTime(parseGarminGmt("2026-07-15 06:30:00"))).toBe("2026-07-15T08:30:00+02:00");
   });
 
   it("parses the activity-detail timestamp format too", () => {
-    expect(madridDateTime(parseGarminGmt("2026-12-06T23:30:00.0"))).toBe("2026-12-07T00:30:00+01:00");
+    expect(localDateTime(parseGarminGmt("2026-12-06T23:30:00.0"))).toBe("2026-12-07T00:30:00+01:00");
   });
 
   it("assigns a late-evening UTC time to the next Madrid day", () => {
-    expect(madridDate(parseGarminGmt("2026-08-31 22:30:00"))).toBe("2026-09-01");
+    expect(localDate(parseGarminGmt("2026-08-31 22:30:00"))).toBe("2026-09-01");
   });
 
   it("finds Madrid midnight on both sides of the DST switch", () => {
-    expect(new Date(madridMidnight("2026-03-29")).toISOString()).toBe("2026-03-28T23:00:00.000Z");
-    expect(new Date(madridMidnight("2026-03-30")).toISOString()).toBe("2026-03-29T22:00:00.000Z");
-    expect(new Date(madridMidnight("2026-10-25")).toISOString()).toBe("2026-10-24T22:00:00.000Z");
+    expect(new Date(localMidnight("2026-03-29")).toISOString()).toBe("2026-03-28T23:00:00.000Z");
+    expect(new Date(localMidnight("2026-03-30")).toISOString()).toBe("2026-03-29T22:00:00.000Z");
+    expect(new Date(localMidnight("2026-10-25")).toISOString()).toBe("2026-10-24T22:00:00.000Z");
   });
 });

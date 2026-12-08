@@ -16,14 +16,14 @@ const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 const RESOURCE = "https://garmin.example.test/mcp";
 
 const upstream = {
-  nextUser: { id: 12345678, login: "Acox446" },
+  nextUser: { id: 12345678, login: "octocat" },
   authorizeUrl: (state: string) => new URL(`https://github.example.test/authorize?state=${state}`),
   identify(): Promise<{ id: number; login: string }> {
     return Promise.resolve(this.nextUser);
   },
 } satisfies UpstreamIdentity & { nextUser: { id: number; login: string } };
 
-const OWNER = { id: 12345678, login: "Acox446" };
+const OWNER = { id: 12345678, login: "octocat" };
 
 let server: Server;
 let base: string;
@@ -312,7 +312,7 @@ describe("authorization code flow", () => {
   it("denies another GitHub account even if it took over the allowed login name", async () => {
     const clientId = String((await json(await register()))["client_id"]);
     const { code_challenge } = await pkceChallenge();
-    const redirect = await authorizeAs({ id: 999, login: "Acox446" }, clientId, code_challenge);
+    const redirect = await authorizeAs({ id: 999, login: "octocat" }, clientId, code_challenge);
     expect(redirect.searchParams.get("error")).toBe("access_denied");
     expect(redirect.searchParams.get("code")).toBeNull();
     expect(redirect.searchParams.get("state")).toBe("client-state");

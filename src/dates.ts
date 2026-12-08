@@ -1,4 +1,6 @@
-const TIME_ZONE = "Europe/Madrid";
+import { timeZone } from "./config.js";
+
+export const TIME_ZONE = timeZone();
 const GARMIN_MAX_RANGE_DAYS = 28;
 
 const DAY_MS = 86_400_000;
@@ -44,7 +46,7 @@ export function splitDateRange({ start, end }: DateRange): DateRange[] {
   return chunks;
 }
 
-const madridParts = new Intl.DateTimeFormat("en-CA", {
+const localParts = new Intl.DateTimeFormat("en-CA", {
   timeZone: TIME_ZONE,
   year: "numeric",
   month: "2-digit",
@@ -56,10 +58,10 @@ const madridParts = new Intl.DateTimeFormat("en-CA", {
   timeZoneName: "longOffset",
 });
 
-type MadridParts = Record<"year" | "month" | "day" | "hour" | "minute" | "second" | "offset", string>;
+type LocalParts = Record<"year" | "month" | "day" | "hour" | "minute" | "second" | "offset", string>;
 
-function partsAt(epochMs: number): MadridParts {
-  const byType = new Map(madridParts.formatToParts(epochMs).map((part) => [part.type, part.value]));
+function partsAt(epochMs: number): LocalParts {
+  const byType = new Map(localParts.formatToParts(epochMs).map((part) => [part.type, part.value]));
   const get = (type: Intl.DateTimeFormatPartTypes): string => byType.get(type) ?? "";
   return {
     year: get("year"),
@@ -72,34 +74,34 @@ function partsAt(epochMs: number): MadridParts {
   };
 }
 
-export function madridDate(epochMs: number): string {
+export function localDate(epochMs: number): string {
   const { year, month, day } = partsAt(epochMs);
   return `${year}-${month}-${day}`;
 }
 
-export function madridDateTime(epochMs: number): string {
+export function localDateTime(epochMs: number): string {
   const { year, month, day, hour, minute, second, offset } = partsAt(epochMs);
   return `${year}-${month}-${day}T${hour}:${minute}:${second}${offset}`;
 }
 
-export function madridMinutesOfDay(epochMs: number): number {
+export function localMinutesOfDay(epochMs: number): number {
   const { hour, minute } = partsAt(epochMs);
   return Number(hour) * 60 + Number(minute);
 }
 
-export function madridMidnight(date: string): number {
+export function localMidnight(date: string): number {
   const { offset } = partsAt(Date.parse(`${date}T00:00:00Z`));
   return Date.parse(`${date}T00:00:00${offset}`);
 }
 
-export function todayInMadrid(now = Date.now()): string {
-  return madridDate(now);
+export function localToday(now = Date.now()): string {
+  return localDate(now);
 }
 
 export function parseGarminGmt(value: string): number {
   return Date.parse(`${value.replace(" ", "T")}Z`);
 }
 
-export function madridDateOfGarminGmt(value: string): string {
-  return madridDate(parseGarminGmt(value));
+export function localDateOfGarminGmt(value: string): string {
+  return localDate(parseGarminGmt(value));
 }

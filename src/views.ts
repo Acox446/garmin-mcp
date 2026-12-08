@@ -1,4 +1,4 @@
-import { madridDateOfGarminGmt, madridDateTime, parseGarminGmt } from "./dates.js";
+import { localDateOfGarminGmt, localDateTime, parseGarminGmt } from "./dates.js";
 import type {
   ActivityDetail,
   BodyBatteryEvent,
@@ -132,8 +132,8 @@ export function hrZoneSeconds(activity: SummarizedActivity): number[] {
 export function activityListItem(activity: SummarizedActivity) {
   return {
     id: activity.activityId,
-    date: madridDateOfGarminGmt(activity.startTimeGMT),
-    start_time: madridDateTime(parseGarminGmt(activity.startTimeGMT)),
+    date: localDateOfGarminGmt(activity.startTimeGMT),
+    start_time: localDateTime(parseGarminGmt(activity.startTimeGMT)),
     type: activity.activityType.typeKey,
     duration_s: mapPresent(activity.duration, (seconds) => round(seconds)),
     duration: formatDuration(activity.duration),
@@ -208,8 +208,8 @@ export function sleepView(night: DailySleep) {
     score_quality: night.sleepScores?.["overall"]?.qualifierKey ?? null,
     score_feedback: garminText(night.sleepScoreFeedback),
     score_factors: sleepScoreFactors(night),
-    sleep_start: mapPresent(night.sleepStartTimestampGMT, madridDateTime),
-    sleep_end: mapPresent(night.sleepEndTimestampGMT, madridDateTime),
+    sleep_start: mapPresent(night.sleepStartTimestampGMT, localDateTime),
+    sleep_end: mapPresent(night.sleepEndTimestampGMT, localDateTime),
     breathing_per_min: mapPresent(night.averageRespirationValue, (avg) => ({
       avg,
       min: night.lowestRespirationValue ?? null,
@@ -284,7 +284,7 @@ function stressMinutes(stress: NonNullable<DailySummary["stress"]>) {
 function bodyBatteryEventView(event: BodyBatteryEvent) {
   return {
     type: event.eventType ?? null,
-    start: mapPresent(event.eventStartTimeGmt, (gmt) => madridDateTime(parseGarminGmt(gmt))),
+    start: mapPresent(event.eventStartTimeGmt, (gmt) => localDateTime(parseGarminGmt(gmt))),
     duration_min: minutes(event.durationInMillis),
     impact: event.bodyBatteryImpact ?? null,
     feedback: garminText(event.shortFeedback),

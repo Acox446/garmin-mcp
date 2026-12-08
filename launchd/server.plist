@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.example.garmin-mcp.server</string>
+  <string>__LABEL__</string>
   <key>ProgramArguments</key>
   <array>
     <string>__NODE__</string>
@@ -17,6 +17,8 @@
     <string>production</string>
     <key>GARMIN_MCP_DATA_DIR</key>
     <string>__PROJECT__/data</string>
+    <key>GARMIN_MCP_TIME_ZONE</key>
+    <string>__TIME_ZONE__</string>
     <key>GARMIN_MCP_PORT</key>
     <string>__PORT__</string>
     <key>GARMIN_MCP_PUBLIC_URL</key>

@@ -1,4 +1,4 @@
-import { addDays, eachDate, madridDateOfGarminGmt } from "../dates.js";
+import { addDays, eachDate, localDateOfGarminGmt, TIME_ZONE } from "../dates.js";
 import type { SummarizedActivity } from "../garmin/schemas.js";
 import { round } from "../units.js";
 import { hrZoneSeconds } from "../views.js";
@@ -11,7 +11,7 @@ const LOAD_SPIKE_RATIO = 1.5;
 const RECENT_DAYS = 14;
 
 const METHOD =
-  "Daily load is the sum of Garmin training load per Europe/Madrid day, rest days 0. Fitness (CTL) and fatigue (ATL) are exponentially weighted averages with 42- and 7-day time constants from the first day of history, bias-corrected so that short history gives an average of the days available rather than a value pulled towards 0. Form (TSB) is yesterday's CTL minus ATL. ramp_7d is the CTL change over 7 days. The acute:chronic ratio is ATL/CTL; load_spike when above 1.5. Monotony is the 7-day mean load divided by its standard deviation (Foster); strain is the 7-day load times monotony. Intensity splits heart-rate time into low (zones 1-2), moderate (zone 3) and high (zones 4-5); Garmin's zones are a percentage of max HR, so zone 3 is only a rough proxy for moderate intensity.";
+  `Daily load is the sum of Garmin training load per ${TIME_ZONE} day, rest days 0. Fitness (CTL) and fatigue (ATL) are exponentially weighted averages with 42- and 7-day time constants from the first day of history, bias-corrected so that short history gives an average of the days available rather than a value pulled towards 0. Form (TSB) is yesterday's CTL minus ATL. ramp_7d is the CTL change over 7 days. The acute:chronic ratio is ATL/CTL; load_spike when above 1.5. Monotony is the 7-day mean load divided by its standard deviation (Foster); strain is the 7-day load times monotony. Intensity splits heart-rate time into low (zones 1-2), moderate (zone 3) and high (zones 4-5); Garmin's zones are a percentage of max HR, so zone 3 is only a rough proxy for moderate intensity.`;
 
 type LoadInputs = { asOf: string; historyStart: string; activities: SummarizedActivity[] };
 
@@ -42,7 +42,7 @@ export function trainingLoad({ asOf, historyStart, activities }: LoadInputs) {
   const dates = historyStart > asOf ? [] : eachDate({ start: historyStart, end: asOf });
   const byDate = new Map<string, SummarizedActivity[]>();
   for (const activity of activities) {
-    const date = madridDateOfGarminGmt(activity.startTimeGMT);
+    const date = localDateOfGarminGmt(activity.startTimeGMT);
     byDate.set(date, [...(byDate.get(date) ?? []), activity]);
   }
   const loads = dates.map((date) =>

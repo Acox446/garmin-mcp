@@ -12,3 +12,5 @@ data/
 .env.*
 .DS_Store
 !test/fixtures/*.fit
+scripts/deploy.env
+docs/*.openapi.json

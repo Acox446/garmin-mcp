@@ -2,6 +2,10 @@
 set -euo pipefail
 
 project=${0:A:h:h}
+if [[ ! -f "$project/scripts/deploy.env" ]]; then
+  echo "Copy scripts/deploy.env.example to scripts/deploy.env and fill it in first." >&2
+  exit 1
+fi
 source "$project/scripts/deploy.env"
 
 if [[ ! -f "$HOME/.cloudflared/cert.pem" ]]; then
@@ -12,7 +16,7 @@ fi
 if ! cloudflared tunnel info "$TUNNEL_NAME" >/dev/null 2>&1; then
   cloudflared tunnel create "$TUNNEL_NAME"
 fi
-tunnel_id=$(cloudflared tunnel info -o json "$TUNNEL_NAME" | /usr/bin/python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+tunnel_id=$(cloudflared tunnel info -o json "$TUNNEL_NAME" | /usr/bin/plutil -extract id raw -o - -)
 
 cloudflared tunnel route dns "$TUNNEL_NAME" "$PUBLIC_HOSTNAME"
 

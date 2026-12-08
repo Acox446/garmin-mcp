@@ -2,7 +2,27 @@
   "name": "garmin-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "Personal remote MCP server exposing Garmin Connect data to claude.ai",
+  "description": "Self-hosted remote MCP server that gives Claude read-only access to your Garmin Connect data, with training load, readiness and running analysis",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "garmin",
+    "garmin-connect",
+    "running",
+    "training-load",
+    "hrv"
+  ],
+  "license": "MIT",
+  "author": "Axel Maynés",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Acox446/garmin-mcp.git"
+  },
+  "homepage": "https://github.com/Acox446/garmin-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/Acox446/garmin-mcp/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"
