@@ -21,6 +21,6 @@ Out of scope: Garmin's API, Cloudflare, GitHub, and deployments that changed the
 ## Design notes
 
 - The server binds to `127.0.0.1`; a Cloudflare Tunnel is the only public path.
-- Secrets live in the macOS Keychain, never in files or environment variables.
+- The Garmin key and GitHub OAuth secret live in the macOS Keychain, never in the repository, environment variables or plists. Cloudflare's tunnel credentials stay in `~/.cloudflared/`.
 - Only one GitHub user ID can obtain a token. Dynamic client registration accepts only Claude's and loopback redirect URIs, and the consent page is bound to the browser that started the flow.
 - Access tokens are short-lived and refresh tokens rotate. Tokens are stored hashed.

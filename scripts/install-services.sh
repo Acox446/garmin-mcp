@@ -8,6 +8,9 @@ if [[ ! -f "$project/scripts/deploy.env" ]]; then
 fi
 source "$project/scripts/deploy.env"
 
+for tool in node cloudflared; do
+  command -v "$tool" >/dev/null || { echo "$tool is not installed; see the README requirements." >&2; exit 1; }
+done
 node_bin=$(command -v node)
 node_bin=${node_bin:A}
 cloudflared_bin=$(command -v cloudflared)

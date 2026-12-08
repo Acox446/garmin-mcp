@@ -46,12 +46,12 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
                          (activities, laps, daily data,    │            (key in the macOS Keychain,
-                          OAuth state, race goals)         │             24 h bearer token in memory)
+                          OAuth state, race goals)         │             short-lived token in memory)
                                                            │
                                        nightly sync (launchd, 04:30)
 ```
 
-**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are always live. Responses that reach today include `watch_data_through`: how far the watch has uploaded today's data.
+**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are always live. Range tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
 
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
@@ -60,7 +60,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 ## Tools
 
-Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call and list `missing_dates` (requested days with no record).
+Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call. `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
 
 | Tool | Returns |
 | --- | --- |
@@ -93,7 +93,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
 
-The API key is exchanged for a 24-hour bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
+The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 
 ## Requirements
 
@@ -164,7 +164,7 @@ The GitHub client secret rotates the same way, with `scripts/set-github-oauth.sh
 ```sh
 launchctl print gui/$(id -u)/<label> | grep -E 'state|pid|last exit'   # status
 launchctl kickstart -k gui/$(id -u)/<label>                            # restart (or run the sync now)
-curl http://127.0.0.1:8787/healthz                                     # local health check
+curl http://127.0.0.1:<PORT>/healthz                                   # local health check
 curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 401 + WWW-Authenticate
 ```
 
