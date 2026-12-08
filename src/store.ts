@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { addDays, eachDate, madridDateOfGarminGmt, madridMidnight, type DateRange } from "./dates.js";
+import { addDays, eachDate, localDateOfGarminGmt, localMidnight, type DateRange } from "./dates.js";
 import type { Db } from "./db.js";
 import type { Lap, ParsedActivityFile, RunAnalysis } from "./fit.js";
 import {
@@ -31,7 +31,7 @@ export type StoredActivity = {
 const FINALITY_LAG_DAYS = 7;
 
 function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
-  return (fetchedAt ?? 0) >= madridMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
+  return (fetchedAt ?? 0) >= localMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 }
 
 type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
@@ -52,7 +52,7 @@ export class Store {
       const returned = new Set(activities.map((activity) => activity.activityId));
       for (const { id } of existing.all(start, end)) if (!returned.has(id)) remove.run(id);
       for (const activity of activities) {
-        upsert.run(activity.activityId, madridDateOfGarminGmt(activity.startTimeGMT), JSON.stringify(activity));
+        upsert.run(activity.activityId, localDateOfGarminGmt(activity.startTimeGMT), JSON.stringify(activity));
       }
     })();
   }

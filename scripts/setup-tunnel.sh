@@ -2,6 +2,10 @@
 set -euo pipefail
 
 project=${0:A:h:h}
+if [[ ! -f "$project/scripts/deploy.env" ]]; then
+  echo "Copy scripts/deploy.env.example to scripts/deploy.env and fill it in first." >&2
+  exit 1
+fi
 source "$project/scripts/deploy.env"
 
 if [[ ! -f "$HOME/.cloudflared/cert.pem" ]]; then

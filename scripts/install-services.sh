@@ -2,6 +2,10 @@
 set -euo pipefail
 
 project=${0:A:h:h}
+if [[ ! -f "$project/scripts/deploy.env" ]]; then
+  echo "Copy scripts/deploy.env.example to scripts/deploy.env and fill it in first." >&2
+  exit 1
+fi
 source "$project/scripts/deploy.env"
 
 node_bin=$(command -v node)
@@ -17,10 +21,11 @@ npm run build
 mkdir -p logs data "$agents"
 
 install_agent() {
-  local name=$1 label="com.example.garmin-mcp.$1"
+  local name=$1 label="$LABEL_PREFIX.$1"
   sed -e "s|__NODE__|$node_bin|g" -e "s|__CLOUDFLARED__|$cloudflared_bin|g" \
     -e "s|__PROJECT__|$project|g" -e "s|__HOME__|$HOME|g" -e "s|__PORT__|$PORT|g" -e "s|__TUNNEL_NAME__|$TUNNEL_NAME|g" \
     -e "s|__PUBLIC_URL__|https://$PUBLIC_HOSTNAME|g" -e "s|__GITHUB_USER_ID__|$GITHUB_USER_ID|g" \
+    -e "s|__LABEL__|$label|g" -e "s|__TIME_ZONE__|$TIME_ZONE|g" \
     "launchd/$name.plist" > "$agents/$label.plist"
   plutil -lint "$agents/$label.plist" >/dev/null
   launchctl bootout "$domain/$label" 2>/dev/null || true

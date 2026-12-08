@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { madridMidnight } from "../src/dates.js";
+import { localMidnight } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import type { ActivityDetail, SummarizedActivity } from "../src/garmin/schemas.js";
 import { GoalStore } from "../src/goals.js";
@@ -22,16 +22,16 @@ describe("Store.staleRanges", () => {
   });
 
   it("serves days fetched at least a week after they ended in Madrid from the cache", () => {
-    const afterEnd = madridMidnight("2026-12-13") + 1;
+    const afterEnd = localMidnight("2026-12-13") + 1;
     const store = storeWith({ "2026-12-01": afterEnd, "2026-12-02": afterEnd, "2026-12-03": afterEnd });
     expect(store.staleRanges("sleep", range)).toEqual([{ start: "2026-12-04", end: "2026-12-05" }]);
   });
 
   it("refetches a day fetched while late uploads could still arrive", () => {
-    const afterEnd = madridMidnight("2026-12-13") + 1;
+    const afterEnd = localMidnight("2026-12-13") + 1;
     const store = storeWith({
       "2026-12-01": afterEnd,
-      "2026-12-02": madridMidnight("2026-12-08"),
+      "2026-12-02": localMidnight("2026-12-08"),
       "2026-12-03": afterEnd,
       "2026-12-04": afterEnd,
       "2026-12-05": afterEnd,
@@ -40,7 +40,7 @@ describe("Store.staleRanges", () => {
   });
 
   it("keeps fetch bookkeeping separate per data kind", () => {
-    const store = storeWith({ "2026-12-01": madridMidnight("2026-12-06") });
+    const store = storeWith({ "2026-12-01": localMidnight("2026-12-06") });
     expect(store.staleRanges("hrv", { start: "2026-12-01", end: "2026-12-01" })).toHaveLength(1);
   });
 });
@@ -90,13 +90,13 @@ describe("Store.finalDetail", () => {
 
   it("does not serve details fetched while the activity could still be edited", () => {
     const store = storeWithActivity();
-    store.setActivityDetail(7, detail(50), madridMidnight("2026-12-02"));
+    store.setActivityDetail(7, detail(50), localMidnight("2026-12-02"));
     expect(store.finalDetail(7)).toBeUndefined();
   });
 
   it("serves details fetched at least a week after the activity day", () => {
     const store = storeWithActivity();
-    store.setActivityDetail(7, detail(60), madridMidnight("2026-12-09"));
+    store.setActivityDetail(7, detail(60), localMidnight("2026-12-09"));
     expect(store.finalDetail(7)?.summaryDTO["directWorkoutRpe"]).toBe(60);
   });
 });

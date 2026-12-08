@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.example.garmin-mcp.sync</string>
+  <string>__LABEL__</string>
   <key>ProgramArguments</key>
   <array>
     <string>__NODE__</string>
@@ -15,6 +15,8 @@
   <dict>
     <key>GARMIN_MCP_DATA_DIR</key>
     <string>__PROJECT__/data</string>
+    <key>GARMIN_MCP_TIME_ZONE</key>
+    <string>__TIME_ZONE__</string>
   </dict>
   <key>StartCalendarInterval</key>
   <dict>

@@ -1,10 +1,10 @@
 import {
   addDays,
-  madridDateOfGarminGmt,
-  madridDateTime,
+  localDateOfGarminGmt,
+  localDateTime,
   parseGarminGmt,
   splitDateRange,
-  todayInMadrid,
+  localToday,
   type DateRange,
 } from "./dates.js";
 import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
@@ -15,7 +15,7 @@ import { type DailyKind, type DailyRecord, type FetchKind, type Store, type Stor
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
 function clampToToday(range: DateRange): DateRange | null {
-  const today = todayInMadrid();
+  const today = localToday();
   if (range.start > today) return null;
   return { start: range.start, end: range.end < today ? range.end : today };
 }
@@ -41,7 +41,7 @@ export class GarminData {
     if (stored === undefined) return this.#fetchActivitySummary(id);
     const cached = this.store.finalDetail(id);
     if (cached !== undefined) return { ...stored, detail: cached };
-    const date = madridDateOfGarminGmt(stored.summary.startTimeGMT);
+    const date = localDateOfGarminGmt(stored.summary.startTimeGMT);
     const fetchedAt = Date.now();
     const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
     this.store.setActivityDetail(id, detail, fetchedAt);
@@ -70,10 +70,10 @@ export class GarminData {
   }
 
   async watchDataThrough(): Promise<string | null> {
-    const today = todayInMadrid();
+    const today = localToday();
     const [summary] = await this.daily("daily_summary", { start: today, end: today });
     const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
-    return uploadedThrough ? madridDateTime(parseGarminGmt(uploadedThrough)) : null;
+    return uploadedThrough ? localDateTime(parseGarminGmt(uploadedThrough)) : null;
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {
@@ -87,7 +87,7 @@ export class GarminData {
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
     const fetchedAt = Date.now();
     const detail = await this.client.activity(id);
-    const date = madridDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
+    const date = localDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
     if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);

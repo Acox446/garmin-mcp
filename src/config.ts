@@ -7,6 +7,10 @@ function requiredEnv(name: string): string {
   return value;
 }
 
+export function timeZone(): string {
+  return requiredEnv("GARMIN_MCP_TIME_ZONE");
+}
+
 export function databasePath(): string {
   const dataDir = requiredEnv("GARMIN_MCP_DATA_DIR");
   mkdirSync(dataDir, { recursive: true });

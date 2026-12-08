@@ -2,7 +2,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GarminData } from "../src/data.js";
-import { madridDateTime } from "../src/dates.js";
+import { localDateTime } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
@@ -93,7 +93,7 @@ describe("errors that tell the model what to do next", () => {
 });
 
 describe("data freshness", () => {
-  const uploadedAt = madridDateTime(Date.parse(`${TODAY}T05:30:00Z`));
+  const uploadedAt = localDateTime(Date.parse(`${TODAY}T05:30:00Z`));
 
   function stubDailyData(todaySummary: Record<string, unknown> | null): void {
     stubGarmin((url) => {

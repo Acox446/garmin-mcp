@@ -1,4 +1,4 @@
-import { addDays, eachDate, madridMinutesOfDay } from "../dates.js";
+import { addDays, eachDate, localMinutesOfDay } from "../dates.js";
 import type { DailySleep, DailySummary, HrvSummary } from "../garmin/schemas.js";
 import { mapPresent, round } from "../units.js";
 import { mean, populationSd, present, sampleSd } from "./stats.js";
@@ -133,10 +133,10 @@ function sleepSummary(sleep: DailySleep[], asOf: string, historyStart: string) {
     nights_with_need_14d: days14.nights,
     bedtime_sd_min: clockSd(
       present(recentNights.map((night) => night.sleepStartTimestampGMT)).map(
-        (start) => (madridMinutesOfDay(start) + 720) % 1440,
+        (start) => (localMinutesOfDay(start) + 720) % 1440,
       ),
     ),
-    wake_time_sd_min: clockSd(present(recentNights.map((night) => night.sleepEndTimestampGMT)).map(madridMinutesOfDay)),
+    wake_time_sd_min: clockSd(present(recentNights.map((night) => night.sleepEndTimestampGMT)).map(localMinutesOfDay)),
   };
 }
 

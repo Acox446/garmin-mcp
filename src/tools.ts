@@ -1,7 +1,7 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
-import { addDays, dayCount, eachDate, isIsoDate, todayInMadrid, type DateRange } from "./dates.js";
+import { addDays, dayCount, eachDate, isIsoDate, localToday, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import { readinessReport, runningReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
@@ -18,15 +18,15 @@ import {
 const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
 const dateRange = z.object({
-  start_date: isoDate.describe("First day, inclusive, YYYY-MM-DD in Europe/Madrid"),
-  end_date: isoDate.describe("Last day, inclusive, YYYY-MM-DD in Europe/Madrid; at most 92 days after start_date"),
+  start_date: isoDate.describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}`),
+  end_date: isoDate.describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date`),
 });
 
 const asOfDate = z.object({
   date: isoDate
-    .refine((date) => date <= todayInMadrid(), "date cannot be after today (Europe/Madrid)")
+    .refine((date) => date <= localToday(), `date cannot be after today (${TIME_ZONE})`)
     .optional()
-    .describe("Day to evaluate, YYYY-MM-DD in Europe/Madrid, not after today; defaults to today"),
+    .describe(`Day to evaluate, YYYY-MM-DD in ${TIME_ZONE}, not after today; defaults to today`),
 });
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
@@ -56,12 +56,12 @@ const FRESHNESS_NOTE =
 const MISSING_NOTE = "missing_dates lists requested dates up to today with no record.";
 
 async function freshness(data: GarminData, range: DateRange): Promise<{ watch_data_through?: string | null }> {
-  if (range.end < addDays(todayInMadrid(), -1)) return {};
+  if (range.end < addDays(localToday(), -1)) return {};
   return { watch_data_through: await data.watchDataThrough() };
 }
 
 function missingDates(range: DateRange, present: Set<string>): string[] {
-  const today = todayInMadrid();
+  const today = localToday();
   return eachDate(range).filter((date) => date <= today && !present.has(date));
 }
 
@@ -100,7 +100,7 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
         );
       }
       const goal = goals.add({ name: name ?? null, date, distanceM: distance_km * 1000, targetS });
-      return json(raceGoalView(goal, todayInMadrid()));
+      return json(raceGoalView(goal, localToday()));
     },
   );
 
@@ -112,7 +112,7 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
       annotations: LOCAL_READ,
     },
     () => {
-      const today = todayInMadrid();
+      const today = localToday();
       const views = goals.all().map((goal) => raceGoalView(goal, today));
       return json({ upcoming: views.filter((goal) => goal.days_to_go >= 0), past: views.filter((goal) => goal.days_to_go < 0) });
     },
@@ -140,7 +140,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "List activities",
       description:
-        `Activities that started between two dates (Europe/Madrid): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE}`,
+        `Activities that started between two dates (${TIME_ZONE}): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -185,7 +185,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_sleep",
     {
       title: "Get sleep",
-      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in Europe/Madrid, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in ${TIME_ZONE}, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -274,7 +274,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       inputSchema: asOfDate,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await trainingLoadReport(data, date ?? todayInMadrid())),
+    async ({ date }) => json(await trainingLoadReport(data, date ?? localToday())),
   );
 
   server.registerTool(
@@ -286,7 +286,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       inputSchema: asOfDate,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await readinessReport(data, date ?? todayInMadrid())),
+    async ({ date }) => json(await readinessReport(data, date ?? localToday())),
   );
 
   server.registerTool(
@@ -298,7 +298,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       inputSchema: asOfDate,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await runningReport(data, goals, date ?? todayInMadrid())),
+    async ({ date }) => json(await runningReport(data, goals, date ?? localToday())),
   );
 
   server.registerTool(
