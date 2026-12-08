@@ -101,7 +101,7 @@ function renderLoad(root: HTMLElement, chart: TrainingLoadChart, width: number):
   header(root, "Training load", `Daily Garmin training load, ${formatRange(chart.start_date, chart.end_date)}${historyNote(chart)}`);
   const { days } = chart;
   legend(root, [
-    { label: "Daily load", mark: "bar-neutral" },
+    { label: "Daily load", mark: "bar-load" },
     { label: "Fitness (CTL)", mark: "line-1" },
     { label: "Fatigue (ATL)", mark: "line-2" },
   ]);
@@ -115,7 +115,7 @@ function renderLoad(root: HTMLElement, chart: TrainingLoadChart, width: number):
     dates,
   );
   days.forEach((day, index) => {
-    if (day.load > 0) svg("path", { d: column(load, index, 0, day.load), class: "bar-neutral" }, load.svg);
+    if (day.load > 0) svg("path", { d: column(load, index, 0, day.load), class: "bar-load" }, load.svg);
   });
   svg("path", { d: linePath(load, days.map((day) => day.fitness_ctl)), class: "line-1" }, load.svg);
   svg("path", { d: linePath(load, days.map((day) => day.fatigue_atl)), class: "line-2" }, load.svg);
@@ -128,7 +128,7 @@ function renderLoad(root: HTMLElement, chart: TrainingLoadChart, width: number):
   hover(plot, [load, form], days, (day) => ({
     title: formatDate(day.date, true),
     rows: [
-      { mark: "bar-neutral", label: "Load", value: formatNumber(day.load) },
+      { mark: "bar-load", label: "Load", value: formatNumber(day.load) },
       { mark: "line-1", label: "Fitness", value: formatNumber(day.fitness_ctl) },
       { mark: "line-2", label: "Fatigue", value: formatNumber(day.fatigue_atl) },
       { mark: day.form_tsb >= 0 ? "bar-positive" : "bar-negative", label: "Form", value: formatNumber(day.form_tsb) },
