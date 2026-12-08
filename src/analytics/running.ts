@@ -27,7 +27,7 @@ const EFFORTS = [
 const TRAINING_INTENSITY = { easySlow: 0.59, easyFast: 0.74, threshold: 0.88, interval: 0.975, repetition: 1.05 };
 
 const METHOD =
-  "Fitness is a VDOT (Daniels-Gilbert), taken from the first available of: race (the fastest run marked as a race in Garmin in the last 90 days), heart_rate (median over steady runs of 20+ moving minutes with pace variability up to 15% and 50-95% of heart-rate reserve: oxygen cost of the average pace divided by the heart-rate-reserve fraction, which approximates the VO2-reserve fraction, with resting VO2 3.5 ml/kg/min; it depends on max_hr_used and resting_hr_used), or training_floor (the best Garmin split of 5 km or more inside training runs treated as a race effort, which underestimates). Predictions are the VDOT-equivalent race times; Riegel (T2 = T1 × (D2/D1)^1.06) is added when the source is a race; training_floor shows the floor prediction next to each. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time. efficiency_trend lists runs with 20+ moving minutes: efficiency factor is speed in m/min per heartbeat, decoupling compares the two halves (see get_activity_laps).";
+  "Fitness is a VDOT (Daniels-Gilbert), taken from the first available of: race (the fastest run marked as a race in Garmin in the last 90 days), heart_rate (median over steady runs of 20+ moving minutes with pace variability up to 15% and 50-95% of heart-rate reserve: oxygen cost of the average pace divided by the heart-rate-reserve fraction, which approximates the VO2-reserve fraction, with resting VO2 3.5 ml/kg/min; it depends on max_hr_used and resting_hr_used), or training_floor (the best Garmin split of 5 km or more inside training runs treated as a race effort, which underestimates). Best efforts and the training floor only use continuous efforts: runs marked as a race, or runs whose pace variability while moving is up to 15%, which leaves out intervals with jogged recoveries. Time spent standing still is not part of that measure, so intervals with standing rests are not detected. Predictions are the VDOT-equivalent race times; Riegel (T2 = T1 × (D2/D1)^1.06) is added when the source is a race; training_floor shows the floor prediction next to each. Training paces are Daniels-style approximations: easy 59-74%, threshold 88%, interval 97.5% and repetition 105% of VDOT, marathon from the predicted marathon time. efficiency_trend lists runs with 20+ moving minutes: efficiency factor is speed in m/min per heartbeat, decoupling compares the two halves (see get_activity_laps).";
 
 type Effort = { label: string; meters: number; seconds: number; date: string; activityId: number; fromRace: boolean; vdot: number };
 
@@ -82,6 +82,15 @@ export function trainingPaces(vdotValue: number) {
 
 function isRace(activity: SummarizedActivity): boolean {
   return activity.eventType?.typeKey === "race";
+}
+
+function isSteady(analysis: RunAnalysis | null | undefined): analysis is RunAnalysis {
+  const variability = analysis?.pace_variability_pct;
+  return variability !== null && variability !== undefined && variability <= MAX_STEADY_PACE_VARIABILITY_PCT;
+}
+
+function isContinuousEffort(run: SummarizedActivity, analyses: Map<number, RunAnalysis | null>): boolean {
+  return isRace(run) || isSteady(analyses.get(run.activityId));
 }
 
 function bestEfforts(runs: SummarizedActivity[]): Effort[] {
@@ -139,11 +148,7 @@ function heartRateEstimate(
   if (heartRate === null) return null;
   const estimates = runs.flatMap((run) => {
     const analysis = analyses.get(run.activityId);
-    const steady =
-      analysis &&
-      analysis.moving_minutes >= MIN_TREND_MINUTES &&
-      analysis.pace_variability_pct !== null &&
-      analysis.pace_variability_pct <= MAX_STEADY_PACE_VARIABILITY_PCT;
+    const steady = isSteady(analysis) && analysis.moving_minutes >= MIN_TREND_MINUTES;
     if (!steady || !run.averageSpeed || !run.averageHR) return [];
     const reserve = (run.averageHR - heartRate.restingHr) / (heartRate.maxHr - heartRate.restingHr);
     if (reserve < MIN_RESERVE_FRACTION || reserve > MAX_RESERVE_FRACTION) return [];
@@ -191,7 +196,8 @@ export function runningPerformance({ asOf, activities, goals, analyses, heartRat
     const date = madridDateOfGarminGmt(activity.startTimeGMT);
     return RUN_TYPE.test(activity.activityType.typeKey) && date >= start && date <= asOf;
   });
-  const efforts = bestEfforts(runs);
+  const continuous = runs.filter((run) => isContinuousEffort(run, analyses));
+  const efforts = bestEfforts(continuous);
   const trainingEfforts = efforts.filter((effort) => !effort.fromRace);
   const floor =
     highestVdot(trainingEfforts.filter((effort) => effort.meters >= MIN_SOURCE_METERS)) ?? highestVdot(trainingEfforts);
@@ -210,6 +216,12 @@ export function runningPerformance({ asOf, activities, goals, analyses, heartRat
   if (used === "training_floor") {
     notes.push(
       "Predictions come from the best split inside training runs, which is a floor: you can likely race faster. Steady runs with heart rate, or a run marked as a race, give a better estimate.",
+    );
+  }
+  const skipped = runs.length - continuous.length;
+  if (skipped > 0) {
+    notes.push(
+      `${String(skipped)} of ${String(runs.length)} runs left out of best efforts and the training floor: their moving pace varied more than ${String(MAX_STEADY_PACE_VARIABILITY_PCT)}% (such as intervals with jogged recoveries), or they have no pace and heart-rate analysis from the activity file.`,
     );
   }
 

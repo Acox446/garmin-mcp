@@ -70,14 +70,23 @@ describe("runningPerformance", () => {
   ]);
   const inputs = { asOf: "2026-12-07", activities: training, goals: [], analyses, heartRate: HEART_RATE };
 
-  it("takes the fastest Garmin split per distance from runs only, marking them as training efforts", () => {
+  it("takes the fastest Garmin split per distance from steady runs only, leaving out interval sessions", () => {
     const result = runningPerformance(inputs);
     expect(result.best_efforts.map((effort) => [effort.distance, effort.time, effort.activity_id, effort.from_race])).toEqual([
-      ["1k", "0:04:31", 2, false],
-      ["5k", "0:25:23", 2, false],
+      ["1k", "0:05:10", 3, false],
+      ["5k", "0:30:01", 1, false],
       ["10k", "0:58:23", 3, false],
     ]);
     expect(result.runs_considered).toBe(3);
+    expect(result.notes.join(" ")).toMatch(/1 of 3 runs left out of best efforts and the training floor: their moving pace varied more than 15%/);
+  });
+
+  it("leaves out runs whose file is not analysed yet, but always counts a race", () => {
+    const race = run(6, "2026-11-20", { distance: 10000, duration: 2788, fastestSplit_1000: 250, eventType: { typeKey: "race" } });
+    const unanalysed = run(7, "2026-12-03", { fastestSplit_1000: 240 });
+    const result = runningPerformance({ ...inputs, activities: [...training, race, unanalysed] });
+    expect(result.best_efforts.find((effort) => effort.distance === "1k")).toMatchObject({ activity_id: 6, from_race: true });
+    expect(result.notes.join(" ")).toMatch(/2 of 5 runs left out/);
   });
 
   it("predicts from heart rate on steady runs, leaving out interval sessions", () => {
@@ -95,8 +104,8 @@ describe("runningPerformance", () => {
   it("keeps the training-floor prediction next to the main one, and it is slower", () => {
     const result = runningPerformance(inputs);
     const tenK = result.predictions.find((prediction) => prediction.distance === "10k");
-    expect(result.fitness.training_floor).toMatchObject({ distance: "5k", time: "0:25:23" });
-    expect(tenK?.training_floor).toBe(formatClock(raceTimeForVdot(vdot(5000, 1523.07), 10000)));
+    expect(result.fitness.training_floor).toMatchObject({ distance: "10k", time: "0:58:23" });
+    expect(tenK?.training_floor).toBe(formatClock(raceTimeForVdot(vdot(10000, 3503.08), 10000)));
     expect(tenK?.training_floor && tenK.time && tenK.training_floor > tenK.time).toBe(true);
   });
 
