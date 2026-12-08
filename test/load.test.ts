@@ -21,14 +21,26 @@ const CTL_STEP = 1 - Math.exp(-1 / 42);
 const ATL_STEP = 1 - Math.exp(-1 / 7);
 
 describe("trainingLoad", () => {
-  it("builds fitness and fatigue as exponential averages of daily Garmin load from the first day of history", () => {
+  it("builds fitness and fatigue as bias-corrected exponential averages from the first day of history", () => {
     const result = trainingLoad({ asOf: "2026-12-02", historyStart: "2026-12-01", activities: [session("2026-12-01", 100)] });
-    const ctlDay1 = 100 * CTL_STEP;
-    const atlDay1 = 100 * ATL_STEP;
-    expect(result.fitness_ctl).toBeCloseTo(ctlDay1 * (1 - CTL_STEP), 1);
-    expect(result.fatigue_atl).toBeCloseTo(atlDay1 * (1 - ATL_STEP), 1);
-    expect(result.form_tsb).toBeCloseTo(ctlDay1 - atlDay1, 1);
+    const corrected = (step: number) => (100 * step * (1 - step)) / (1 - (1 - step) ** 2);
+    expect(result.fitness_ctl).toBeCloseTo(corrected(CTL_STEP), 1);
+    expect(result.fatigue_atl).toBeCloseTo(corrected(ATL_STEP), 1);
+    expect(result.form_tsb).toBe(0);
     expect(result.history_days).toBe(2);
+  });
+
+  it("does not report a load spike or deep fatigue while history is still short but training is steady", () => {
+    const week = [5.9, 82.4, 137.7, 138.5, 11.7, 127.1, 134];
+    for (let days = 28; days <= 50; days++) {
+      const activities = Array.from({ length: days }, (_, day) =>
+        session(new Date(Date.UTC(2026, 10, 30 + day)).toISOString().slice(0, 10), week[day % 7] ?? 0),
+      );
+      const asOf = new Date(Date.UTC(2026, 10, 30 + days - 1)).toISOString().slice(0, 10);
+      const result = trainingLoad({ asOf, historyStart: "2026-11-30", activities });
+      expect(result.load_spike, `day ${String(days)}`).toBe(false);
+      expect(result.form_tsb, `day ${String(days)}`).toBeGreaterThan(-30);
+    }
   });
 
   it("converges on a steady daily load", () => {
@@ -79,7 +91,7 @@ describe("trainingLoad", () => {
     expect(result.acute_chronic_ratio).toBeNull();
     expect(result.load_spike).toBeNull();
     expect(result.notes).toEqual([
-      "Fitness (CTL) needs about 42 days of history to be meaningful; there are 8.",
+      "Fitness (CTL) and form (TSB) need about 42 days of history to be stable; there are 8.",
       "The acute:chronic ratio and load-spike flag need 28 days of history; there are 8.",
     ]);
   });
