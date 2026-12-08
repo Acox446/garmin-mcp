@@ -34,15 +34,16 @@ describe("Riegel", () => {
   });
 });
 
-function analysis(movingMinutes: number, paceVariability: number, decoupling: number | null = 2): RunAnalysis {
+function analysis(movingMinutes: number, paceVariability: number, efforts: Record<number, number> = {}): RunAnalysis {
   return {
     moving_minutes: movingMinutes,
     efficiency_factor: 1.1,
     ef_first_half: null,
     ef_second_half: null,
-    decoupling_pct: decoupling,
+    decoupling_pct: 2,
     hr_drift_bpm: null,
     pace_variability_pct: paceVariability,
+    best_efforts: Object.entries(efforts).map(([meters, seconds]) => ({ meters: Number(meters), seconds })),
     note: null,
   };
 }
@@ -57,39 +58,37 @@ function heartRateVdot(metersPerSecond: number, heartRate: number): number {
 
 describe("runningPerformance", () => {
   const training = [
-    run(1, "2026-12-01", { distance: 5330, averageSpeed: 2.74, averageHR: 150, fastestSplit_1000: 320.96, fastestSplit_5000: 1801.46 }),
-    run(2, "2026-12-02", { distance: 7280, averageSpeed: 2.91, averageHR: 156, fastestSplit_1000: 271, fastestSplit_5000: 1523.07 }),
-    run(3, "2026-12-06", { distance: 13085, averageSpeed: 2.891, averageHR: 156, fastestSplit_1000: 309.96, fastestSplit_10000: 3503.08 }),
-    run(4, "2026-12-05", { fastestSplit_1000: 200 }, "walking"),
-    run(5, "2026-12-05", { fastestSplit_1000: 100 }, "paddelball"),
+    run(1, "2026-12-01", { distance: 5330, averageSpeed: 2.74, averageHR: 150 }),
+    run(2, "2026-12-02", { distance: 7280, averageSpeed: 2.91, averageHR: 156 }),
+    run(3, "2026-12-06", { distance: 13085, averageSpeed: 2.891, averageHR: 156 }),
+    run(4, "2026-12-05", {}, "walking"),
+    run(5, "2026-12-05", {}, "paddelball"),
   ];
   const analyses = new Map([
-    [1, analysis(31.8, 12.8)],
-    [2, analysis(41.3, 29)],
-    [3, analysis(76, 5)],
+    [1, analysis(31.8, 12.8, { 1000: 320.96, 5000: 1801.46 })],
+    [2, analysis(41.3, 29, { 1000: 270.66 })],
+    [3, analysis(76, 5, { 1000: 309.96, 5000: 1731.53, 10000: 3503.08 })],
+    [4, analysis(30, 3, { 1000: 200, 5000: 1000 })],
   ]);
   const inputs = { asOf: "2026-12-07", activities: training, goals: [], analyses, heartRate: HEART_RATE };
+  const tempo = run(6, "2026-12-07", { distance: 10446, averageSpeed: 3.19, averageHR: 160 });
+  const withTempo = {
+    ...inputs,
+    activities: [...training, tempo],
+    analyses: new Map([...analyses, [6, analysis(55, 21.3, { 1000: 254.36, 5000: 1308.66 })]]),
+  };
 
-  it("takes the fastest Garmin split per distance from steady runs only, leaving out interval sessions", () => {
+  it("takes each distance's fastest rest-free stretch from the runs' files, including a rep inside an interval session", () => {
     const result = runningPerformance(inputs);
     expect(result.best_efforts.map((effort) => [effort.distance, effort.time, effort.activity_id, effort.from_race])).toEqual([
-      ["1k", "0:05:10", 3, false],
-      ["5k", "0:30:01", 1, false],
+      ["1k", "0:04:31", 2, false],
+      ["5k", "0:28:52", 3, false],
       ["10k", "0:58:23", 3, false],
     ]);
     expect(result.runs_considered).toBe(3);
-    expect(result.notes.join(" ")).toMatch(/1 of 3 runs left out of best efforts and the training floor: their moving pace varied more than 15%/);
   });
 
-  it("leaves out runs whose file is not analysed yet, but always counts a race", () => {
-    const race = run(6, "2026-11-20", { distance: 10000, duration: 2788, fastestSplit_1000: 250, eventType: { typeKey: "race" } });
-    const unanalysed = run(7, "2026-12-03", { fastestSplit_1000: 240 });
-    const result = runningPerformance({ ...inputs, activities: [...training, race, unanalysed] });
-    expect(result.best_efforts.find((effort) => effort.distance === "1k")).toMatchObject({ activity_id: 6, from_race: true });
-    expect(result.notes.join(" ")).toMatch(/2 of 5 runs left out/);
-  });
-
-  it("predicts from heart rate on steady runs, leaving out interval sessions", () => {
+  it("predicts from heart rate on steady runs when that beats the best effort, leaving out interval sessions", () => {
     const result = runningPerformance(inputs);
     const expected = (heartRateVdot(2.74, 150) + heartRateVdot(2.891, 156)) / 2;
     expect(result.fitness.used_for_predictions).toBe("heart_rate");
@@ -97,32 +96,54 @@ describe("runningPerformance", () => {
     expect(result.vdot).toBeCloseTo(expected, 1);
     const tenK = result.predictions.find((prediction) => prediction.distance === "10k");
     expect(tenK?.time).toBe(formatClock(raceTimeForVdot(expected, 10000)));
+    expect(tenK?.from_heart_rate).toBe(tenK?.time);
+    expect(tenK?.from_best_effort).toBe(formatClock(raceTimeForVdot(vdot(10000, 3503.08), 10000)));
     expect(tenK?.riegel).toBeNull();
     expect(result.notes[0]).toContain("max HR 200 and resting HR 51.6;");
   });
 
-  it("keeps the training-floor prediction next to the main one, and it is slower", () => {
-    const result = runningPerformance(inputs);
+  it("predicts from the best continuous effort of 5 km or more when it beats heart rate", () => {
+    const result = runningPerformance(withTempo);
+    expect(result.fitness.used_for_predictions).toBe("best_effort");
+    expect(result.fitness.best_effort).toMatchObject({ distance: "5k", time: "0:21:49", activity_id: 6 });
+    expect(result.vdot).toBeCloseTo(vdot(5000, 1308.66), 1);
     const tenK = result.predictions.find((prediction) => prediction.distance === "10k");
-    expect(result.fitness.training_floor).toMatchObject({ distance: "10k", time: "0:58:23" });
-    expect(tenK?.training_floor).toBe(formatClock(raceTimeForVdot(vdot(10000, 3503.08), 10000)));
-    expect(tenK?.training_floor && tenK.time && tenK.training_floor > tenK.time).toBe(true);
+    expect(tenK?.time).toBe(formatClock(raceTimeForVdot(vdot(5000, 1308.66), 10000)));
+    expect(tenK?.from_heart_rate && tenK.time && tenK.from_heart_rate > tenK.time).toBe(true);
+    expect(result.notes[0]).toBe(
+      "Predictions come from your fastest continuous 5k (0:21:49 on 2026-12-07), which beats the heart-rate estimate. A training effort is rarely all-out, so you can likely race a little faster.",
+    );
+  });
+
+  it("does not predict from a best effort shorter than 5 km", () => {
+    const result = runningPerformance({ ...inputs, activities: [training[1] as SummarizedActivity], heartRate: null });
+    expect(result.best_efforts).toHaveLength(1);
+    expect(result.fitness.used_for_predictions).toBeNull();
+    expect(result.predictions).toEqual([]);
   });
 
   it("prefers a run marked as a race, with Riegel alongside VDOT", () => {
-    const race = run(6, "2026-11-20", { distance: 10000, duration: 2788, averageSpeed: 3.587, averageHR: 178, eventType: { typeKey: "race" } });
-    const result = runningPerformance({ ...inputs, activities: [...training, race] });
+    const race = run(7, "2026-11-20", { distance: 10000, duration: 2788, averageSpeed: 3.587, averageHR: 178, eventType: { typeKey: "race" } });
+    const result = runningPerformance({
+      ...withTempo,
+      activities: [...withTempo.activities, race],
+      analyses: new Map([...withTempo.analyses, [7, analysis(46.5, 2, { 10000: 2788 })]]),
+    });
+    expect(result.best_efforts.find((effort) => effort.distance === "10k")).toMatchObject({ activity_id: 7, from_race: true });
     expect(result.fitness.used_for_predictions).toBe("race");
-    expect(result.fitness.race).toMatchObject({ activity_id: 6, distance_km: 10, time: "0:46:28" });
+    expect(result.fitness.race).toMatchObject({ activity_id: 7, distance_km: 10, time: "0:46:28" });
     expect(result.vdot).toBeCloseTo(vdot(10000, 2788), 1);
     const half = result.predictions.find((prediction) => prediction.distance === "half marathon");
     expect(half?.riegel).toBe(formatClock(riegel(2788, 10000, 21097.5)));
   });
 
-  it("falls back to the training floor when there is no heart-rate data, and says so", () => {
+  it("falls back to the best effort when there is no heart-rate data", () => {
     const result = runningPerformance({ ...inputs, heartRate: null });
-    expect(result.fitness.used_for_predictions).toBe("training_floor");
-    expect(result.notes.join(" ")).toMatch(/floor/);
+    expect(result.fitness.used_for_predictions).toBe("best_effort");
+    expect(result.fitness.best_effort).toMatchObject({ distance: "10k", time: "0:58:23" });
+    expect(result.notes[0]).toBe(
+      "Predictions come from your fastest continuous 10k (0:58:23 on 2026-12-06). A training effort is rarely all-out, so you can likely race a little faster.",
+    );
   });
 
   it("compares upcoming goals with the prediction", () => {

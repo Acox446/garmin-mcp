@@ -6,6 +6,17 @@ const STEP_SPORTS = new Set(["running", "walking", "hiking"]);
 const MIN_MOVING_SPEED = 0.5;
 const MAX_RECORD_GAP_S = 30;
 const MIN_DECOUPLING_S = 20 * 60;
+const REST_SPEED = 1000 / 540;
+const MIN_REST_S = 30;
+
+export const EFFORT_DISTANCES = [
+  { label: "1k", meters: 1000 },
+  { label: "1 mile", meters: 1609.344 },
+  { label: "5k", meters: 5000 },
+  { label: "10k", meters: 10000 },
+  { label: "half marathon", meters: 21097.5 },
+  { label: "marathon", meters: 42195 },
+] as const;
 
 export type Lap = {
   index: number;
@@ -85,15 +96,84 @@ export type RunAnalysis = {
   decoupling_pct: number | null;
   hr_drift_bpm: number | null;
   pace_variability_pct: number | null;
+  best_efforts: BestEffort[];
   note: string | null;
 };
 
-type Segment = { seconds: number; heartRate: number; metersPerMinute: number };
+export type BestEffort = { meters: number; seconds: number };
 
-function movingSegments(records: RecordMesg[]): Segment[] {
-  const timed = records
-    .filter((record): record is RecordMesg & { timestamp: Date } => record.timestamp instanceof Date)
+type TimedRecord = RecordMesg & { timestamp: Date };
+type Segment = { seconds: number; heartRate: number; metersPerMinute: number };
+type Point = { seconds: number; meters: number };
+
+function timedRecords(records: RecordMesg[]): TimedRecord[] {
+  return records
+    .filter((record): record is TimedRecord => record.timestamp instanceof Date)
     .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+}
+
+function distancePoints(records: TimedRecord[]): Point[] {
+  const points: Point[] = [];
+  for (const record of records) {
+    const meters = record.distance;
+    const seconds = record.timestamp.getTime() / 1000;
+    const last = points.at(-1);
+    if (meters === undefined || (last !== undefined && (seconds <= last.seconds || meters < last.meters))) continue;
+    points.push({ seconds, meters });
+  }
+  return points;
+}
+
+function isSlow(from: Point, to: Point): boolean {
+  return (to.meters - from.meters) / (to.seconds - from.seconds) < REST_SPEED;
+}
+
+function restFreeBlocks(points: Point[]): Point[][] {
+  const blocks: Point[][] = [];
+  let blockStart = 0;
+  let index = 0;
+  while (index < points.length - 1) {
+    let end = index;
+    while (end < points.length - 1 && isSlow(points[end] as Point, points[end + 1] as Point)) end++;
+    if (end === index) {
+      index++;
+      continue;
+    }
+    if ((points[end] as Point).seconds - (points[index] as Point).seconds >= MIN_REST_S) {
+      blocks.push(points.slice(blockStart, index + 1));
+      blockStart = end;
+    }
+    index = end;
+  }
+  blocks.push(points.slice(blockStart));
+  return blocks;
+}
+
+function fastestWindow(block: Point[], meters: number): number | null {
+  let fastest: number | null = null;
+  let end = 0;
+  for (const start of block) {
+    const target = start.meters + meters;
+    while (end < block.length && (block[end] as Point).meters < target) end++;
+    const after = block[end];
+    const before = block[end - 1];
+    if (after === undefined || before === undefined) break;
+    const arrival = before.seconds + ((after.seconds - before.seconds) * (target - before.meters)) / (after.meters - before.meters);
+    const seconds = arrival - start.seconds;
+    if (fastest === null || seconds < fastest) fastest = seconds;
+  }
+  return fastest;
+}
+
+function bestEfforts(records: TimedRecord[]): BestEffort[] {
+  const blocks = restFreeBlocks(distancePoints(records));
+  return EFFORT_DISTANCES.flatMap(({ meters }) => {
+    const times = blocks.flatMap((block) => fastestWindow(block, meters) ?? []);
+    return times.length === 0 ? [] : [{ meters, seconds: round(Math.min(...times), 1) }];
+  });
+}
+
+function movingSegments(timed: TimedRecord[]): Segment[] {
   return timed.slice(0, -1).flatMap((record, index) => {
     const next = timed[index + 1];
     const seconds = next === undefined ? 0 : (next.timestamp.getTime() - record.timestamp.getTime()) / 1000;
@@ -134,7 +214,9 @@ export function analyseRun(fit: Uint8Array): RunAnalysis | null {
 
 function analysisFrom(messages: FitMessages): RunAnalysis | null {
   if (!STEP_SPORTS.has(String(messages.sessionMesgs?.[0]?.sport))) return null;
-  const segments = movingSegments(messages.recordMesgs ?? []);
+  const records = timedRecords(messages.recordMesgs ?? []);
+  const segments = movingSegments(records);
+  const efforts = bestEfforts(records);
   const whole = timeWeighted(segments);
   if (segments.length === 0) {
     return {
@@ -145,6 +227,7 @@ function analysisFrom(messages: FitMessages): RunAnalysis | null {
       decoupling_pct: null,
       hr_drift_bpm: null,
       pace_variability_pct: null,
+      best_efforts: efforts,
       note: "No moving records with both speed and heart rate, for example a treadmill run without speed or a run without heart rate.",
     };
   }
@@ -163,6 +246,7 @@ function analysisFrom(messages: FitMessages): RunAnalysis | null {
       : null,
     hr_drift_bpm: longEnough ? round(secondHalf.heartRate - firstHalf.heartRate, 1) : null,
     pace_variability_pct: round(whole.speedVariation * 100, 1),
+    best_efforts: efforts,
     note: longEnough ? null : "Decoupling needs at least 20 minutes of moving time.",
   };
 }

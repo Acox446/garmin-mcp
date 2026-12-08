@@ -93,6 +93,9 @@ const MIGRATIONS = [
   ALTER TABLE activities ADD COLUMN analysis TEXT;
   ALTER TABLE activities ADD COLUMN file_parsed_at INTEGER;
   `,
+  `
+  UPDATE activities SET analysis = NULL, file_parsed_at = NULL WHERE analysis <> 'null';
+  `,
 ];
 
 export function openDatabase(path: string): Db {

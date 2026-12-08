@@ -55,7 +55,7 @@ Every tool reads Garmin data only; nothing is ever written to Garmin. The three 
 | `get_weekly_report(week_start)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks |
 | `get_training_load(date?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split, last 14 days of load |
 | `get_readiness(date?)` | Green/amber/red verdict with each flag's rule, personal baselines (HRV, resting HR, sleep, breathing, stress), sleep debt and regularity, illness watch |
-| `get_running_performance(date?)` | Best efforts, VDOT, Riegel/VDOT race predictions, training paces, efficiency/decoupling trend, gap to each upcoming race goal |
+| `get_running_performance(date?)` | Rest-free best efforts from the activity files, VDOT, Riegel/VDOT race predictions (race, else the higher of heart rate and best effort), training paces, efficiency/decoupling trend, gap to each upcoming race goal |
 | `set_race_goal`, `list_race_goals`, `delete_race_goal` | Race goals (date, distance, optional target time and name), stored on this server |
 
 ## Secrets

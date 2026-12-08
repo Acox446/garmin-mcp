@@ -83,15 +83,20 @@ it("rejects a corrupted FIT file", () => {
   expect(() => parseLaps(corrupted)).toThrow(/integrity/);
 });
 
-type RecordSpec = { seconds: number; heartRate: number; speed: number };
+type RecordSpec = { seconds: number; heartRate?: number; speed: number };
 
 function runFile(records: RecordSpec[], sport: NonNullable<LapMesg["sport"]> = "running"): Uint8Array {
   const start = Date.parse("2026-12-06T11:33:10Z");
   const encoder = new Encoder();
   const fileId: FileIdMesg = { type: "activity", manufacturer: "garmin", timeCreated: new Date(start) };
   encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
-  for (const { seconds, heartRate, speed } of records) {
-    const record: RecordMesg = { timestamp: new Date(start + seconds * 1000), heartRate, enhancedSpeed: speed };
+  let distance = 0;
+  let previous: RecordSpec | undefined;
+  for (const spec of records) {
+    distance += previous === undefined ? 0 : previous.speed * (spec.seconds - previous.seconds);
+    previous = spec;
+    const record: RecordMesg = { timestamp: new Date(start + spec.seconds * 1000), enhancedSpeed: spec.speed, distance };
+    if (spec.heartRate !== undefined) record.heartRate = spec.heartRate;
     encoder.onMesg(Profile.MesgNum["RECORD"] ?? 0, record);
   }
   const session: SessionMesg = { sport, timestamp: new Date(start) };
@@ -143,5 +148,71 @@ describe("analyseRun", () => {
 
   it("does not analyse sports other than running, walking and hiking", () => {
     expect(analyseRun(runFile(steadyRun(30, 150, 160), "racket"))).toBeNull();
+  });
+});
+
+function stretches(...parts: [seconds: number, speed: number][]): RecordSpec[] {
+  const records: RecordSpec[] = [];
+  let clock = 0;
+  for (const [seconds, speed] of parts) {
+    for (let tick = 0; tick < seconds; tick++) records.push({ seconds: clock + tick, heartRate: 150, speed });
+    clock += seconds;
+  }
+  records.push({ seconds: clock, heartRate: 150, speed: 0 });
+  return records;
+}
+
+function effortsOf(records: RecordSpec[]): [number, number][] {
+  return (analyseRun(runFile(records))?.best_efforts ?? []).map(({ meters, seconds }) => [meters, seconds]);
+}
+
+describe("best efforts", () => {
+  it("finds the fastest window for each distance the run covers", () => {
+    expect(effortsOf(stretches([600, 3], [600, 4], [600, 3]))).toEqual([
+      [1000, 250],
+      [1609.344, 402.3],
+      [5000, 1466.7],
+    ]);
+  });
+
+  it("does not let a window span a standing rest", () => {
+    const reps = stretches([300, 4], [120, 0], [300, 4], [120, 0], [300, 4], [120, 0], [300, 4], [120, 0], [300, 4]);
+    expect(effortsOf(reps)).toEqual([[1000, 250]]);
+  });
+
+  it("does not let a window span a walked recovery or an auto-pause gap", () => {
+    const walked = stretches([1500, 4], [60, 1.5], [1500, 4]);
+    expect(effortsOf(walked).find(([meters]) => meters === 10000)).toBeUndefined();
+    const paused = stretches([1500, 4], [120, 0], [1500, 4]).filter((record) => record.seconds <= 1500 || record.seconds >= 1620);
+    expect(effortsOf(paused).find(([meters]) => meters === 10000)).toBeUndefined();
+  });
+
+  it("ignores a rest at the very start of the run", () => {
+    expect(effortsOf(stretches([120, 0], [600, 4]))).toEqual([
+      [1000, 250],
+      [1609.344, 402.3],
+    ]);
+  });
+
+  it("keeps a stop of up to 29 seconds but not one of 30", () => {
+    const tenK = (stop: number) => effortsOf(stretches([1500, 4], [stop, 0], [1500, 4])).find(([meters]) => meters === 10000);
+    expect(tenK(29)).toEqual([10000, 2529]);
+    expect(tenK(30)).toBeUndefined();
+  });
+
+  it("keeps a short stop, such as a traffic light, inside the window", () => {
+    const efforts = effortsOf(stretches([1500, 4], [20, 0], [1500, 4]));
+    expect(efforts.find(([meters]) => meters === 10000)).toEqual([10000, 2520]);
+  });
+
+  it("finds efforts in a run without heart rate", () => {
+    const records = stretches([600, 4]).map(({ seconds, speed }) => ({ seconds, speed }));
+    expect(analyseRun(runFile(records))).toMatchObject({
+      efficiency_factor: null,
+      best_efforts: [
+        { meters: 1000, seconds: 250 },
+        { meters: 1609.344, seconds: 402.3 },
+      ],
+    });
   });
 });

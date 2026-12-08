@@ -306,8 +306,7 @@ describe("get_running_performance with activity files to download", () => {
     const result = await callJson("get_running_performance", {});
     expect(result["runs_considered"]).toBe(1);
     expect(result["best_efforts"]).toEqual([]);
-    expect(result["notes"]).toContain("1 run file could not be read, so it is missing from efficiency_trend.");
-    expect((result["notes"] as string[]).join(" ")).toMatch(/1 of 1 runs left out of best efforts/);
+    expect(result["notes"]).toContain("1 run file could not be read, so it is missing from best efforts and efficiency_trend.");
   });
 
   it("downloads at most 12 run files per call and reports the rest as pending", async () => {

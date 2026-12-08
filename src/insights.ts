@@ -71,7 +71,7 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   }
   const notes: string[] = [];
   if (unreadable > 0) {
-    notes.push(`${plural(unreadable, "run file", "run files")} could not be read, so ${unreadable === 1 ? "it is" : "they are"} missing from efficiency_trend.`);
+    notes.push(`${plural(unreadable, "run file", "run files")} could not be read, so ${unreadable === 1 ? "it is" : "they are"} missing from best efforts and efficiency_trend.`);
   }
   const pending = missing.length - toDownload.length;
   if (pending > 0) {
