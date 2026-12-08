@@ -7,7 +7,7 @@ const HISTORY_START = "2026-10-01";
 const DATES = eachDate({ start: HISTORY_START, end: AS_OF });
 const LAST_7 = new Set(DATES.slice(-7));
 
-type DayValues = { hrv?: number; rhr?: number; sleepHours?: number; needMin?: number; breathing?: number; bedtime?: string };
+type DayValues = { hrv?: number | undefined; rhr?: number | undefined; sleepHours?: number; needMin?: number; breathing?: number; bedtime?: string };
 
 function inputs(valuesFor: (date: string, index: number) => DayValues, overrides: Partial<ReadinessInputs> = {}): ReadinessInputs {
   const hrv = [];
@@ -63,6 +63,34 @@ describe("readiness", () => {
     expect(result.verdict).toBe("amber");
     expect(result.flags.map((flag) => flag.name)).toEqual(["hrv_below_normal"]);
     expect(result.flags[0]?.rule).toMatch(/7-day mean/);
+  });
+
+  it("describes a half-SD drop as below normal but only flags a drop of a full SD", () => {
+    const result = readiness(inputs((date, index) => ({ ...steady(date, index), ...(LAST_7.has(date) ? { hrv: 61 } : {}) })));
+    expect(result.baselines.hrv.status).toBe("below");
+    expect(result.flags).toEqual([]);
+    expect(result.verdict).toBe("green");
+  });
+
+  it("does not flag breathing for a tiny change when the baseline barely varies", () => {
+    const result = readiness(
+      inputs((date, index) => ({ ...steady(date, index), breathing: LAST_7.has(date) ? 14.3 : 14 })),
+    );
+    expect(result.flags.map((flag) => flag.name)).not.toContain("breathing_above_normal");
+  });
+
+  it("withholds a verdict when the last week has too few HRV and resting-HR readings", () => {
+    const sparse = new Set(DATES.slice(-7, -2));
+    const result = readiness(
+      inputs((date, index) => (sparse.has(date) ? { ...steady(date, index), hrv: undefined, rhr: undefined } : steady(date, index))),
+    );
+    expect(result.baselines.hrv.status).toBe("insufficient_data");
+    expect(result.verdict).toBe("insufficient_data");
+  });
+
+  it("says illness evidence is not available rather than no when last night is missing", () => {
+    const result = readiness(inputs((date, index) => (date === AS_OF ? { ...steady(date, index), hrv: undefined } : steady(date, index))));
+    expect(result.illness_watch.evidence[1]).toMatch(/not available/);
   });
 
   it("adds up sleep debt against Garmin's sleep need and flags more than 3 hours in 7 nights", () => {

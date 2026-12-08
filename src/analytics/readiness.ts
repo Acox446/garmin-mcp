@@ -9,6 +9,7 @@ export const READINESS_WINDOW_DAYS = RECENT_DAYS + BASELINE_DAYS;
 const MIN_BASELINE_DAYS = 14;
 const MIN_RECENT_DAYS = 3;
 const BAND_SD = 0.5;
+const FLAG_SD = 1;
 const SLEEP_DEBT_FLAG_MIN = 180;
 const DEEP_FATIGUE_TSB = -30;
 const FORM_MIN_HISTORY_DAYS = 42;
@@ -21,7 +22,7 @@ const REGULARITY_NIGHTS = 14;
 const MIN_REGULARITY_NIGHTS = 5;
 
 const METHOD =
-  "Each baseline uses the 60 days before the last 7 (at least 14 days with data); the normal band is its mean ± 0.5 SD, the smallest worthwhile change. HRV is compared on the log scale and reported in ms. status compares the 7-day mean (at least 3 days) with the band. Sleep debt adds up Garmin's sleep need minus sleep for each night. verdict: red if the illness watch triggers or 3+ flags, amber for 1-2 flags, green for none, insufficient_data when the HRV and resting-HR baselines are not ready and nothing is flagged.";
+  "Each baseline uses the 60 days before the last 7 (at least 14 days with data); status compares the 7-day mean (at least 3 days) with a normal band of the baseline mean ± 0.5 SD, the smallest worthwhile change; a flag needs the 7-day mean beyond ± 1 SD. HRV is compared on the log scale and reported in ms. The SD has a floor per metric (HRV 0.05 log units, resting HR 1 bpm, sleep 0.25 h, breathing 0.5 /min, stress 2) so a very steady baseline does not make the band vanish. Sleep debt adds up Garmin's sleep need minus sleep for each night. verdict: red if the illness watch triggers or 3+ flags, amber for 1-2 flags, green for none, insufficient_data when neither HRV nor resting HR can be compared with a baseline and nothing is flagged.";
 
 export type ReadinessInputs = {
   asOf: string;
@@ -51,7 +52,17 @@ function datesBetween(start: string, end: string, historyStart: string): string[
 
 type Comparison = ReturnType<typeof compare>;
 
-function compare(values: Series, asOf: string, historyStart: string, log: boolean, decimals: number) {
+type Measure = { log: boolean; decimals: number; minSd: number };
+
+const MEASURES = {
+  hrv: { log: true, decimals: 1, minSd: 0.05 },
+  resting_hr: { log: false, decimals: 1, minSd: 1 },
+  sleep_hours: { log: false, decimals: 2, minSd: 0.25 },
+  breathing: { log: false, decimals: 1, minSd: 0.5 },
+  stress: { log: false, decimals: 1, minSd: 2 },
+} satisfies Record<string, Measure>;
+
+function compare(values: Series, asOf: string, historyStart: string, { log, decimals, minSd }: Measure) {
   const scale = (value: number): number => (log ? Math.log(value) : value);
   const unscale = (value: number) => round(log ? Math.exp(value) : value, decimals);
   const pick = (dates: string[]) => present(dates.map((date) => values.get(date))).map(scale);
@@ -59,7 +70,7 @@ function compare(values: Series, asOf: string, historyStart: string, log: boolea
   const past = pick(datesBetween(addDays(asOf, -(RECENT_DAYS + BASELINE_DAYS - 1)), addDays(asOf, -RECENT_DAYS), historyStart));
   const recentMean = recent.length >= MIN_RECENT_DAYS ? mean(recent) : null;
   const pastMean = past.length >= MIN_BASELINE_DAYS ? mean(past) : null;
-  const band = pastMean === null ? null : { mean: pastMean, sd: sampleSd(past) ?? 0 };
+  const band = pastMean === null ? null : { mean: pastMean, sd: Math.max(sampleSd(past) ?? 0, minSd) };
   const low = band === null ? null : band.mean - BAND_SD * band.sd;
   const high = band === null ? null : band.mean + BAND_SD * band.sd;
   const status =
@@ -70,6 +81,14 @@ function compare(values: Series, asOf: string, historyStart: string, log: boolea
         : recentMean > high
           ? "above"
           : "within";
+  const flag =
+    recentMean === null || band === null
+      ? null
+      : recentMean < band.mean - FLAG_SD * band.sd
+        ? "low"
+        : recentMean > band.mean + FLAG_SD * band.sd
+          ? "high"
+          : null;
   return {
     view: {
       latest: mapPresent(values.get(asOf), (value) => round(value, decimals)),
@@ -81,6 +100,7 @@ function compare(values: Series, asOf: string, historyStart: string, log: boolea
       status,
     },
     band,
+    flag,
   };
 }
 
@@ -132,18 +152,19 @@ function illnessWatch(asOf: string, rhr: Series, hrv: Series, breathing: Series,
   const rhrElevated = lastDays.every((date) => (rhr.get(date) ?? -Infinity) >= rhrLimit);
   const lastHrv = hrv.get(asOf);
   const hrvLow =
-    lastHrv !== undefined && hrvBand !== null && Math.log(lastHrv) <= hrvBand.mean - ILLNESS_HRV_SD * hrvBand.sd;
+    lastHrv === undefined || hrvBand === null ? null : Math.log(lastHrv) <= hrvBand.mean - ILLNESS_HRV_SD * hrvBand.sd;
   const lastBreathing = breathing.get(asOf);
   const breathingHigh =
-    lastBreathing !== undefined &&
-    breathingBand !== null &&
-    lastBreathing >= breathingBand.mean + ILLNESS_BREATHING_SD * breathingBand.sd;
+    lastBreathing === undefined || breathingBand === null
+      ? null
+      : lastBreathing >= breathingBand.mean + ILLNESS_BREATHING_SD * breathingBand.sd;
+  const answer = (value: boolean | null) => (value === null ? "not available" : value ? "yes" : "no");
   const evidence = [
     `Resting HR at or above ${String(round(rhrLimit, 1))} bpm (baseline + 2 SD) on each of the last ${String(ILLNESS_DAYS)} days: ${rhrElevated ? "yes" : "no"}`,
-    `Last night's HRV at or below baseline - 1 SD: ${hrvLow ? "yes" : "no"}`,
-    `Last night's breathing rate at or above baseline + 2 SD: ${breathingHigh ? "yes" : "no"}`,
+    `Last night's HRV at or below baseline - 1 SD: ${answer(hrvLow)}`,
+    `Last night's breathing rate at or above baseline + 2 SD: ${answer(breathingHigh)}`,
   ];
-  return { triggered: rhrElevated && (hrvLow || breathingHigh), evidence };
+  return { triggered: rhrElevated && (hrvLow === true || breathingHigh === true), evidence };
 }
 
 export function readiness({ asOf, historyStart, hrv, sleep, days, load }: ReadinessInputs) {
@@ -151,30 +172,34 @@ export function readiness({ asOf, historyStart, hrv, sleep, days, load }: Readin
   const rhrSeries = series(days, (day) => day.calendarDate, (day) => day.heartRate?.restingValue);
   const breathingSeries = series(sleep, (night) => night.calendarDate, (night) => night.averageRespirationValue);
   const comparisons = {
-    hrv: compare(hrvSeries, asOf, historyStart, true, 1),
-    resting_hr: compare(rhrSeries, asOf, historyStart, false, 1),
+    hrv: compare(hrvSeries, asOf, historyStart, MEASURES.hrv),
+    resting_hr: compare(rhrSeries, asOf, historyStart, MEASURES.resting_hr),
     sleep_hours: compare(
       series(sleep, (night) => night.calendarDate, (night) => mapPresent(night.sleepTimeSeconds, (s) => s / 3600)),
       asOf,
       historyStart,
-      false,
-      2,
+      MEASURES.sleep_hours,
     ),
-    breathing: compare(breathingSeries, asOf, historyStart, false, 1),
-    stress: compare(series(days, (day) => day.calendarDate, (day) => day.stress?.avgLevel), asOf, historyStart, false, 1),
+    breathing: compare(breathingSeries, asOf, historyStart, MEASURES.breathing),
+    stress: compare(
+      series(days, (day) => day.calendarDate, (day) => day.stress?.avgLevel),
+      asOf,
+      historyStart,
+      MEASURES.stress,
+    ),
   };
   const sleepView = sleepSummary(sleep, asOf, historyStart);
   const illness = illnessWatch(asOf, rhrSeries, hrvSeries, breathingSeries, comparisons);
 
   const flags: Flag[] = [];
-  if (comparisons.hrv.view.status === "below") {
-    flags.push({ name: "hrv_below_normal", rule: "HRV 7-day mean below baseline - 0.5 SD (log scale)", value: comparisons.hrv.view.mean_7d });
+  if (comparisons.hrv.flag === "low") {
+    flags.push({ name: "hrv_below_normal", rule: "HRV 7-day mean below baseline - 1 SD (log scale)", value: comparisons.hrv.view.mean_7d });
   }
-  if (comparisons.resting_hr.view.status === "above") {
-    flags.push({ name: "resting_hr_above_normal", rule: "Resting HR 7-day mean above baseline + 0.5 SD", value: comparisons.resting_hr.view.mean_7d });
+  if (comparisons.resting_hr.flag === "high") {
+    flags.push({ name: "resting_hr_above_normal", rule: "Resting HR 7-day mean above baseline + 1 SD", value: comparisons.resting_hr.view.mean_7d });
   }
-  if (comparisons.breathing.view.status === "above") {
-    flags.push({ name: "breathing_above_normal", rule: "Overnight breathing 7-day mean above baseline + 0.5 SD", value: comparisons.breathing.view.mean_7d });
+  if (comparisons.breathing.flag === "high") {
+    flags.push({ name: "breathing_above_normal", rule: "Overnight breathing 7-day mean above baseline + 1 SD", value: comparisons.breathing.view.mean_7d });
   }
   if ((sleepView.debt_7d_min ?? 0) > SLEEP_DEBT_FLAG_MIN) {
     flags.push({ name: "sleep_debt", rule: "More than 180 min below Garmin's sleep need over the last 7 nights", value: sleepView.debt_7d_min });
@@ -186,7 +211,8 @@ export function readiness({ asOf, historyStart, hrv, sleep, days, load }: Readin
     flags.push({ name: "deep_fatigue", rule: "Form (TSB) below -30", value: load.form_tsb });
   }
 
-  const coreReady = comparisons.hrv.view.baseline !== null || comparisons.resting_hr.view.baseline !== null;
+  const coreReady =
+    comparisons.hrv.view.status !== "insufficient_data" || comparisons.resting_hr.view.status !== "insufficient_data";
   const verdict =
     illness.triggered === true || flags.length >= RED_FLAG_COUNT
       ? "red"
