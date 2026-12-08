@@ -254,10 +254,27 @@ describe("race goals", () => {
     });
   });
 
+  it("refuses a target time that reads as minutes when hours were meant", async () => {
+    freezeMadridEvening();
+    const client = await connect();
+    expect(await text(client, "set_race_goal", { date: "2027-03-21", distance_km: 21.0975, target_time: "1:45" })).toMatchObject({
+      error: expect.stringMatching(/1:45:00/) as unknown,
+    });
+    expect(await text(client, "list_race_goals")).toEqual({ upcoming: [], past: [] });
+  });
+
   it("says when a goal to delete does not exist", async () => {
     const client = await connect();
     expect(await text(client, "delete_race_goal", { id: 42 })).toMatchObject({
       error: expect.stringMatching(/no race goal 42.*list_race_goals/i) as unknown,
     });
+  });
+});
+
+describe("analysis dates", () => {
+  it("refuses a day after today", async () => {
+    freezeMadridEvening();
+    stubGarmin(() => Response.json([]));
+    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today/);
   });
 });

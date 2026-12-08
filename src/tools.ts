@@ -23,7 +23,10 @@ const dateRange = z.object({
 });
 
 const asOfDate = z.object({
-  date: isoDate.optional().describe("Day to evaluate, YYYY-MM-DD in Europe/Madrid; defaults to today"),
+  date: isoDate
+    .refine((date) => date <= todayInMadrid(), "date cannot be after today (Europe/Madrid)")
+    .optional()
+    .describe("Day to evaluate, YYYY-MM-DD in Europe/Madrid, not after today; defaults to today"),
 });
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
@@ -66,6 +69,8 @@ const LOCAL_WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHin
 const LOCAL_DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 const LOCAL_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
+const FASTEST_PLAUSIBLE_PACE_S_PER_KM = 150;
+
 const raceGoalInput = z.object({
   name: z.string().trim().min(1).max(80).optional().describe("Optional label, e.g. the race name"),
   date: isoDate.describe("Race day, YYYY-MM-DD"),
@@ -88,12 +93,13 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
       annotations: LOCAL_WRITE,
     },
     ({ name, date, distance_km, target_time }) => {
-      const goal = goals.add({
-        name: name ?? null,
-        date,
-        distanceM: distance_km * 1000,
-        targetS: target_time === undefined ? null : parseDuration(target_time),
-      });
+      const targetS = target_time === undefined ? null : parseDuration(target_time);
+      if (targetS !== null && targetS / distance_km < FASTEST_PLAUSIBLE_PACE_S_PER_KM) {
+        throw new Error(
+          `target_time ${String(target_time)} for ${String(distance_km)} km would be faster than 2:30/km. Write hours as h:mm:ss, for example ${String(target_time)}:00.`,
+        );
+      }
+      const goal = goals.add({ name: name ?? null, date, distanceM: distance_km * 1000, targetS });
       return json(raceGoalView(goal, todayInMadrid()));
     },
   );
