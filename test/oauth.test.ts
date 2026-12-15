@@ -239,6 +239,30 @@ describe("request log", () => {
     }
   });
 
+  it("cuts a long path short", async () => {
+    expect((await loggedLine(`${base}/${"a".repeat(5000)}`)).length).toBeLessThan(200);
+  });
+
+  it("keeps a request's method and target on one log line of bounded length", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const forged = "tools/call 200 1ms\n2026-01-01T00:00:00.000Z GET /mcp 200 1ms";
+      await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: forged, params: { name: "x".repeat(5000) } }),
+      });
+      await vi.waitFor(() => {
+        expect(log).toHaveBeenCalled();
+      });
+      const line = String(log.mock.calls[0]?.[0]);
+      expect(line).toMatch(/^\S+ POST \/mcp \S+ \S+ 401 \d+ms$/);
+      expect(line.length).toBeLessThan(400);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("logs paths served by the SDK's routers as requested", async () => {
     expect(await loggedLine(`${base}/.well-known/oauth-authorization-server`)).toMatch(
       / GET \/\.well-known\/oauth-authorization-server 200 \d+ms$/,
