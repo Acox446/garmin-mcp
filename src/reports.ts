@@ -5,6 +5,10 @@ import { activityListItem, formatDuration, totalZoneSeconds } from "./views.js";
 
 const RUN_TYPE = /run/;
 
+export function isRun(activity: SummarizedActivity): boolean {
+  return RUN_TYPE.test(activity.activityType.typeKey);
+}
+
 type WeeklyInputs = {
   weekStart: string;
   activities: SummarizedActivity[];
@@ -53,7 +57,7 @@ function longestRunView(run: SummarizedActivity) {
 }
 
 export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }: WeeklyInputs) {
-  const runs = activities.filter((activity) => RUN_TYPE.test(activity.activityType.typeKey));
+  const runs = activities.filter(isRun);
   const longestRun = runs.reduce<SummarizedActivity | null>(
     (longest, run) => ((run.duration ?? 0) > (longest?.duration ?? 0) ? run : longest),
     null,

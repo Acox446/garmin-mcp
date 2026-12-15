@@ -17,3 +17,7 @@ export function sampleSd(values: readonly number[]): number | null {
   if (average === null || values.length < 2) return null;
   return Math.sqrt(values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1));
 }
+
+export function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0);
+}

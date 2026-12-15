@@ -25,7 +25,7 @@ import {
   vo2maxView,
 } from "./views.js";
 
-const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
+export const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
 export const dateRange = z.object({
   start_date: isoDate
