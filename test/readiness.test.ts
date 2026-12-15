@@ -108,6 +108,27 @@ describe("readiness", () => {
     expect(result.verdict).toBe("red");
   });
 
+  it("leaves the illness watch undecided while today's resting HR has not arrived", () => {
+    const yesterday = addDays(AS_OF, -1);
+    const result = readiness(
+      inputs((date, index) => {
+        if (date === yesterday) return { ...steady(date, index), rhr: 60 };
+        if (date === AS_OF) return { ...steady(date, index), rhr: undefined, hrv: 45 };
+        return steady(date, index);
+      }),
+    );
+    expect(result.illness_watch.triggered).toBeNull();
+    expect(result.illness_watch.evidence[0]).toMatch(/not available/);
+  });
+
+  it("rules the illness watch out when a resting HR in the last 2 days is normal, even if the other is missing", () => {
+    const result = readiness(
+      inputs((date, index) => (date === AS_OF ? { ...steady(date, index), rhr: undefined, hrv: 45 } : steady(date, index))),
+    );
+    expect(result.illness_watch.triggered).toBe(false);
+    expect(result.illness_watch.evidence[0]).toMatch(/: no$/);
+  });
+
   it("measures bedtime regularity across midnight", () => {
     const result = readiness(
       inputs((date, index) => ({ ...steady(date, index), bedtime: index % 2 === 0 ? "22:30" : "23:30" })),
