@@ -10,7 +10,7 @@ import {
 import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
-import { type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
+import { REUSE_FETCH_MS, type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
@@ -21,6 +21,8 @@ function clampToToday(range: DateRange): DateRange | null {
 }
 
 export class GarminData {
+  #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
+
   constructor(
     private readonly store: Store,
     private readonly client: GarminClient,
@@ -79,7 +81,15 @@ export class GarminData {
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {
-    return this.client.heartRateZones();
+    const fetchedAt = Date.now();
+    if (this.#zones === undefined || fetchedAt - this.#zones.fetchedAt >= REUSE_FETCH_MS) {
+      const zones = this.client.heartRateZones();
+      this.#zones = { fetchedAt, zones };
+      zones.catch(() => {
+        if (this.#zones?.zones === zones) this.#zones = undefined;
+      });
+    }
+    return this.#zones.zones;
   }
 
   activityIdsToParse(range: DateRange): number[] {

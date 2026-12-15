@@ -34,7 +34,7 @@ function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
   return (fetchedAt ?? 0) >= localMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 }
 
-const REUSE_FETCH_MS = 60_000;
+export const REUSE_FETCH_MS = 60_000;
 
 function isFreshFetch(fetchedAt: number | undefined, now: number): boolean {
   return fetchedAt !== undefined && fetchedAt <= now && now - fetchedAt < REUSE_FETCH_MS;

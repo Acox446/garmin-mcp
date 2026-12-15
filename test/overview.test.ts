@@ -438,7 +438,7 @@ describe("get_athlete_context", () => {
     });
   });
 
-  it("asks Garmin for each kind of data once, and for heart-rate zones twice, when the history is cached", async () => {
+  it("asks Garmin once each for activities, daily summaries, VO2 max and heart-rate zones when the history is cached", async () => {
     freezeMadridEvening();
     const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
@@ -448,7 +448,6 @@ describe("get_athlete_context", () => {
     await answer(client, "get_athlete_context");
     expect(requests.sort()).toEqual([
       "/activitylist-service/activities/search/activities",
-      "/biometric-service/heartRateZones/v2",
       "/biometric-service/heartRateZones/v2",
       `/metrics-service/metrics/maxmet/daily/${addDays(TODAY, -7)}/${TODAY}`,
       "/usersummary-service/v2/dailysummaries",
@@ -467,7 +466,6 @@ describe("get_athlete_context", () => {
     await answer(client, "get_athlete_context");
     expect(requests.sort()).toEqual([
       "/activitylist-service/activities/search/activities",
-      "/biometric-service/heartRateZones/v2",
       "/biometric-service/heartRateZones/v2",
       `/hrv-service/hrv/daily/${addDays(TODAY, -7)}/${TODAY}`,
       `/metrics-service/metrics/maxmet/daily/${addDays(TODAY, -7)}/${TODAY}`,
