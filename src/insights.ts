@@ -100,14 +100,15 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
 
 const RESTING_HR_DAYS = 30;
 
+export async function restingHrAverage(data: GarminData, asOf: string): Promise<number | null> {
+  const days = await data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf });
+  return mean(present(days.map((day) => day.heartRate?.restingValue)));
+}
+
 async function heartRateReference(data: GarminData, asOf: string): Promise<HeartRateReference | null> {
-  const [zones, days] = await Promise.all([
-    data.heartRateZones(),
-    data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf }),
-  ]);
+  const [zones, restingHr] = await Promise.all([data.heartRateZones(), restingHrAverage(data, asOf)]);
   const maxHr = (zones.find((zone) => zone.sport === "RUNNING") ?? zones.find((zone) => zone.sport === "DEFAULT"))
     ?.maxHeartRateUsed;
-  const restingHr = mean(present(days.map((day) => day.heartRate?.restingValue)));
   return maxHr && restingHr !== null ? { maxHr, restingHr } : null;
 }
 

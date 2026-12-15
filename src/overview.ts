@@ -1,15 +1,32 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { present } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { addDays, localToday } from "./dates.js";
-import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
+import { addDays, localToday, TIME_ZONE } from "./dates.js";
+import type {
+  DailySleep,
+  DailySummary,
+  HeartRateZones,
+  HrvSummary,
+  MaxMet,
+  SummarizedActivity,
+} from "./garmin/schemas.js";
 import { raceGoalView, type GoalStore, type RaceGoal } from "./goals.js";
-import { readinessReport, trainingLoadReport } from "./insights.js";
+import { readinessReport, restingHrAverage, runningReport, trainingLoadReport } from "./insights.js";
 import { json, READ_ONLY } from "./tools.js";
-import { mapPresent } from "./units.js";
-import { activityListItem, dailySummaryBriefView, hrvDays, hrvFetchRange, sleepBriefView } from "./views.js";
+import { mapPresent, round } from "./units.js";
+import {
+  activityListItem,
+  dailySummaryBriefView,
+  hrvDays,
+  hrvFetchRange,
+  hrZonesView,
+  sleepBriefView,
+  vo2maxView,
+} from "./views.js";
 
 type TrainingLoadReport = Awaited<ReturnType<typeof trainingLoadReport>>;
 type ReadinessReport = Awaited<ReturnType<typeof readinessReport>>;
+type RunningReport = Awaited<ReturnType<typeof runningReport>>;
 
 type TodayData = {
   today: string;
@@ -87,6 +104,96 @@ async function fetchToday(data: GarminData, goals: GoalStore, today: string): Pr
   return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals: goals.all() };
 }
 
+const VO2MAX_DAYS = 90;
+const SPORT_MIX_DAYS = 28;
+
+type AthleteData = {
+  today: string;
+  load: TrainingLoadReport;
+  zones: HeartRateZones[];
+  restingHr: number | null;
+  vo2max: MaxMet[];
+  running: RunningReport;
+  activities: SummarizedActivity[];
+  goals: RaceGoal[];
+};
+
+function total(values: number[]): number {
+  return values.reduce((sum, value) => sum + value, 0);
+}
+
+function sportMix(activities: SummarizedActivity[]) {
+  const items = activities.map(activityListItem);
+  const totalLoad = total(present(items.map((item) => item.training_load)));
+  const byType = Map.groupBy(items, (item) => item.type);
+  return [...byType]
+    .map(([type, sessions]) => {
+      const load = total(present(sessions.map((session) => session.training_load)));
+      const distances = present(sessions.map((session) => session.distance_km));
+      return {
+        type,
+        sessions: sessions.length,
+        hours: round(total(present(sessions.map((session) => session.duration_s))) / 3600, 1),
+        distance_km: distances.length === 0 ? null : round(total(distances), 1),
+        load: round(load, 1),
+        load_pct: totalLoad === 0 ? null : round((load / totalLoad) * 100),
+      };
+    })
+    .sort((a, b) => b.load - a.load);
+}
+
+function trainingLoadContext({
+  fitness_ctl,
+  fatigue_atl,
+  form_tsb,
+  ramp_7d,
+  load_7d,
+  load_28d,
+  intensity_28d,
+}: TrainingLoadReport) {
+  return { fitness_ctl, fatigue_atl, form_tsb, ramp_7d, load_7d, load_28d, intensity_28d };
+}
+
+function runningContext({ vdot, fitness, predictions, training_paces, best_efforts }: RunningReport) {
+  return {
+    vdot,
+    vdot_source: fitness.used_for_predictions,
+    predictions: predictions.map(({ distance, time, pace }) => ({ distance, time, pace })),
+    training_paces,
+    best_efforts: best_efforts.map(({ distance, time, date }) => ({ distance, time, date })),
+  };
+}
+
+function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, activities, goals }: AthleteData) {
+  return {
+    as_of: today,
+    time_zone: TIME_ZONE,
+    data_since: { history_start: load.history_start, history_days: load.history_days },
+    heart_rate: {
+      hr_zones: zones.map(hrZonesView),
+      resting_hr_30d_avg: mapPresent(restingHr, (average) => round(average, 1)),
+    },
+    vo2max: mapPresent(vo2max.at(-1), vo2maxView),
+    training_load: trainingLoadContext(load),
+    running: runningContext(running),
+    sport_mix_28d: sportMix(activities),
+    race_goals: upcomingRaceGoals(goals, today),
+    notes: uniqueNotes(load.notes, running.notes),
+  };
+}
+
+async function fetchAthleteContext(data: GarminData, goals: GoalStore, today: string): Promise<AthleteData> {
+  const load = await trainingLoadReport(data, today);
+  const [zones, restingHr, vo2max, running, activities] = await Promise.all([
+    data.heartRateZones(),
+    restingHrAverage(data, today),
+    data.daily("vo2max", { start: addDays(today, -(VO2MAX_DAYS - 1)), end: today }),
+    runningReport(data, goals, today),
+    data.activities({ start: addDays(today, -(SPORT_MIX_DAYS - 1)), end: today }),
+  ]);
+  return { today, load, zones, restingHr, vo2max, running, activities, goals: goals.all() };
+}
+
 export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore): void {
   server.registerTool(
     "get_today",
@@ -97,5 +204,16 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
       annotations: READ_ONLY,
     },
     async () => json(todayAnswer(await fetchToday(data, goals, localToday()))),
+  );
+
+  server.registerTool(
+    "get_athlete_context",
+    {
+      title: "Get athlete context",
+      description:
+        "Call this once at the start of a training conversation, before planning or judging sessions. Returns heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured resting HR in the zones is often out of date), the latest VO2 max, fitness, fatigue, form and 7/28-day load, running VDOT with race predictions, training paces and best efforts, the last 28 days' mix of sports, and upcoming race goals. For more: get_running_performance, get_training_load, get_hr_zones.",
+      annotations: READ_ONLY,
+    },
+    async () => json(athleteContextAnswer(await fetchAthleteContext(data, goals, localToday()))),
   );
 }
