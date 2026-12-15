@@ -2,7 +2,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { McpServer } from "@modelcontextprotocol/server";
 import { expect, vi } from "vitest";
 import { GarminData } from "../src/data.js";
-import { openDatabase } from "../src/db.js";
+import { openDatabase, type Db } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
 import { registerAllTools } from "../src/register.js";
@@ -20,9 +20,8 @@ export function stubGarmin(route: GarminRoute): void {
 
 export const CHART_HTML = "<!doctype html><title>charts</title>";
 
-export async function connect(): Promise<Client> {
+export async function connect(db = openDatabase(":memory:")): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" });
-  const db = openDatabase(":memory:");
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
   registerAllTools(server, { data, goals: new GoalStore(db), chartsHtml: CHART_HTML });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -39,8 +38,8 @@ export async function callError(name: string, args: Record<string, unknown>): Pr
   return content?.text ?? "";
 }
 
-export async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const result = await (await connect()).callTool({ name, arguments: args });
+export async function callJson(name: string, args: Record<string, unknown>, db?: Db): Promise<Record<string, unknown>> {
+  const result = await (await connect(db)).callTool({ name, arguments: args });
   const [content] = result.content as { type: string; text: string }[];
   return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
 }

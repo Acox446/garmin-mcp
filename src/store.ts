@@ -50,6 +50,10 @@ const syncRunSchema = z.object({
 });
 export type SyncRun = z.infer<typeof syncRunSchema>;
 
+export type NewestDates = Record<"activity" | DailyKind, string | null>;
+
+const HAS_WATCH_DATA = "json_extract(data, '$.includesWellnessData') = 1";
+
 type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
 
 export class Store {
@@ -176,6 +180,37 @@ export class Store {
       else stale.push({ start: date, end: date });
     }
     return stale;
+  }
+
+  newestDates(): NewestDates {
+    const activity = this.db
+      .prepare<[], { date: string }>("SELECT start_date AS date FROM activities ORDER BY start_date DESC LIMIT 1")
+      .get();
+    const newestDaily = this.db.prepare<[DailyKind], { date: string }>(`
+      SELECT date FROM daily_records
+      WHERE kind = ? AND (kind <> 'daily_summary' OR ${HAS_WATCH_DATA})
+      ORDER BY date DESC LIMIT 1
+    `);
+    const daily = (kind: DailyKind): string | null => newestDaily.get(kind)?.date ?? null;
+    return {
+      activity: activity?.date ?? null,
+      sleep: daily("sleep"),
+      hrv: daily("hrv"),
+      daily_summary: daily("daily_summary"),
+      vo2max: daily("vo2max"),
+    };
+  }
+
+  earliestWatchDate(): string | null {
+    const row = this.db
+      .prepare<[], { date: string }>(`
+        SELECT start_date AS date FROM activities
+        UNION ALL
+        SELECT date FROM daily_records WHERE kind = 'daily_summary' AND ${HAS_WATCH_DATA}
+        ORDER BY date LIMIT 1
+      `)
+      .get();
+    return row?.date ?? null;
   }
 
   state(key: string): string | undefined {

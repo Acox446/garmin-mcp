@@ -10,7 +10,16 @@ import {
 import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
-import { REUSE_FETCH_MS, type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
+import {
+  REUSE_FETCH_MS,
+  type DailyKind,
+  type DailyRecord,
+  type FetchKind,
+  type NewestDates,
+  type Store,
+  type StoredActivity,
+  type SyncRun,
+} from "./store.js";
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
@@ -73,9 +82,9 @@ export class GarminData {
     return this.store.dailyBetween(kind, clamped);
   }
 
-  async watchDataThrough(): Promise<string | null> {
+  async watchDataThrough(force = false): Promise<string | null> {
     const today = localToday();
-    const [summary] = await this.daily("daily_summary", { start: today, end: today });
+    const [summary] = await this.daily("daily_summary", { start: today, end: today }, force);
     const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
     return uploadedThrough ? localDateTime(parseGarminGmt(uploadedThrough)) : null;
   }
@@ -94,6 +103,18 @@ export class GarminData {
 
   activityIdsToParse(range: DateRange): number[] {
     return this.store.activityIdsToParse(range);
+  }
+
+  newestDates(): NewestDates {
+    return this.store.newestDates();
+  }
+
+  earliestWatchDate(): string | null {
+    return this.store.earliestWatchDate();
+  }
+
+  lastSyncRun(): SyncRun | undefined {
+    return this.store.lastSyncRun();
   }
 
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
