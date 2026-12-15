@@ -55,7 +55,7 @@ const activityId = z.object({ id: z.number().int().positive().describe("Garmin a
 
 export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
-function json(value: unknown): CallToolResult {
+export function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
