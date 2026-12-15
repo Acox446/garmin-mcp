@@ -100,12 +100,25 @@ describe("compare_periods", () => {
     expect(answer["previous"]).toEqual({ start: "2026-11-24", end: "2026-11-30", days: 7 });
   });
 
+  it("works out change_pct from the unrounded values, so 9 minutes against 6 is +50%", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      activities: [
+        activity(1, "2026-12-02", "running", { duration: 540 }),
+        activity(2, "2026-11-25", "running", { duration: 360 }),
+      ],
+    });
+    expect((await callJson("compare_periods", {}))["training"]).toMatchObject({
+      hours: { current: 0.2, previous: 0.1, change: 0.1, change_pct: 50 },
+    });
+  });
+
   it("totals training with change and change_pct, and gives no change_pct against 0", async () => {
     freezeMadridEvening();
     stubAccount(account);
     expect((await callJson("compare_periods", {}))["training"]).toEqual({
       sessions: { current: 2, previous: 2, change: 0, change_pct: 0 },
-      hours: { current: 2.5, previous: 1.3, change: 1.2, change_pct: 92.3 },
+      hours: { current: 2.5, previous: 1.3, change: 1.2, change_pct: 100 },
       load: { current: 180, previous: 80, change: 100, change_pct: 125 },
       runs: { current: 1, previous: 1, change: 0, change_pct: 0 },
       running_km: { current: 10, previous: 5, change: 5, change_pct: 100 },
@@ -145,7 +158,7 @@ describe("compare_periods", () => {
     expect(averages["steps"]).toEqual({ current: 11_000, previous: 9000, change: 2000, change_pct: 22.2, days_current: 2, days_previous: 1 });
     expect(averages["stress"]).toMatchObject({ current: 25, days_current: 2 });
     expect(averages["body_battery_max"]).toMatchObject({ current: 80, days_current: 2 });
-    expect(averages["resting_hr"]).toEqual({ current: 49.3, previous: 54, change: -4.7, change_pct: -8.7, days_current: 3, days_previous: 1 });
+    expect(averages["resting_hr"]).toEqual({ current: 49.3, previous: 54, change: -4.7, change_pct: -8.6, days_current: 3, days_previous: 1 });
   });
 
   it("lists every sport from either period, by current load", async () => {

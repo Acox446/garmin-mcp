@@ -7,6 +7,6 @@ export function comparison(current: number | null, previous: number | null, deci
     current: now,
     previous: before,
     change: now === null || before === null ? null : round(now - before, decimals),
-    change_pct: now === null || before === null || before === 0 ? null : round(((now - before) / before) * 100, 1),
+    change_pct: current === null || previous === null || previous === 0 ? null : round(((current - previous) / previous) * 100, 1),
   };
 }
