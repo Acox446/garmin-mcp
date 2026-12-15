@@ -1,60 +1,99 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
-import { addDays, dayCount, eachDate, isIsoDate, localToday, TIME_ZONE, type DateRange } from "./dates.js";
+import { addDays, dayCount, eachDate, isIsoDate, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
-import { readinessReport, runningReport, trainingLoadReport } from "./insights.js";
+import {
+  readinessReport,
+  readinessSummary,
+  runningReport,
+  runningSummary,
+  trainingLoadReport,
+  trainingLoadSummary,
+} from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
   activityView,
+  dailySummaryBriefView,
   dailySummaryView,
   hrvDays,
   hrvFetchRange,
   hrZonesView,
+  sleepBriefView,
   sleepView,
   vo2maxView,
 } from "./views.js";
 
-const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
+export const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
 export const dateRange = z.object({
-  start_date: isoDate.describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}`),
-  end_date: isoDate.describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date`),
+  start_date: isoDate
+    .optional()
+    .describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to 6 days before end_date`),
+  end_date: isoDate
+    .optional()
+    .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to today`),
 });
 
-const asOfDate = z.object({
+export const pastRange = dateRange.extend({
+  end_date: isoDate
+    .refine(
+      (date) => date <= localToday(),
+      `end_date cannot be after today (${TIME_ZONE}); this tool covers only days that have happened, so leave end_date out to end today`,
+    )
+    .optional()
+    .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}, not after today; defaults to today`),
+});
+
+export const detailLevel = z
+  .enum(["summary", "full"])
+  .default("summary")
+  .describe('"summary" (default) for the main numbers, or "full" for every field the tool description lists');
+
+const rangeWithDetail = dateRange.extend({ detail: detailLevel });
+
+const analysisInput = z.object({
   date: isoDate
-    .refine((date) => date <= localToday(), `date cannot be after today (${TIME_ZONE})`)
+    .refine((date) => date <= localToday(), `date cannot be after today (${TIME_ZONE}); leave it out to use today`)
     .optional()
     .describe(`Day to evaluate, YYYY-MM-DD in ${TIME_ZONE}, not after today; defaults to today`),
+  detail: detailLevel,
 });
 
 const activityId = z.object({ id: z.number().int().positive().describe("Garmin activity ID from list_activities") });
 
 export const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
-function json(value: unknown): CallToolResult {
+export function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }] };
 }
 
 const MAX_RANGE_DAYS = 92;
+const DEFAULT_RANGE_DAYS = 7;
 
-export function toRange({ start_date, end_date }: { start_date: string; end_date: string }): DateRange {
-  if (start_date > end_date) throw new Error(`start_date ${start_date} is after end_date ${end_date}`);
-  const range = { start: start_date, end: end_date };
+export function toRange({ start_date, end_date }: z.infer<typeof dateRange>, defaultDays = DEFAULT_RANGE_DAYS): DateRange {
+  const end = end_date ?? localToday();
+  const range = { start: start_date ?? addDays(end, -(defaultDays - 1)), end };
+  const endUsed = end_date === undefined ? `end_date ${end} (today, as end_date was not given)` : `end_date ${end}`;
+  if (range.start > end) {
+    throw new Error(
+      `start_date ${range.start} is after ${endUsed}. Pass a start_date on or before ${end}, or an end_date on or after ${range.start}.`,
+    );
+  }
   const days = dayCount(range);
   if (days > MAX_RANGE_DAYS) {
     throw new Error(
-      `The range ${start_date}..${end_date} covers ${String(days)} days; tools accept at most ${String(MAX_RANGE_DAYS)} days per call. Split it into shorter ranges, or use get_weekly_report for week totals.`,
+      `The range from start_date ${range.start} to ${endUsed} covers ${String(days)} days; tools accept at most ${String(MAX_RANGE_DAYS)} days per call. Split it into shorter ranges, or use get_weekly_report for week totals.`,
     );
   }
   return range;
 }
 
 const FRESHNESS_NOTE =
-  "When the range reaches yesterday or today, watch_data_through is the time up to which the watch has uploaded today's data, or null if it has not uploaded anything today; recent data after that time may simply not be synced yet.";
-const MISSING_NOTE = "missing_dates lists requested dates up to today with no record.";
+  "If the range reaches yesterday, watch_data_through says how far today's upload reaches (null: none yet).";
+const MISSING_NOTE = "missing_dates lists days up to today with no record.";
+const DEFAULT_RANGE = "Defaults to the last 7 days; at most 92.";
 
 async function freshness(data: GarminData, range: DateRange): Promise<{ watch_data_through?: string | null }> {
   if (range.end < addDays(localToday(), -1)) return {};
@@ -89,7 +128,7 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
     {
       title: "Set race goal",
       description:
-        "Saves a race goal (date, distance, optional target time and name) on this server only; nothing is written to Garmin. Returns it with its id, target pace and days to go.",
+        "Call when the user names a race they are training for. Saves its date, distance and optional target time and name on this server only; nothing is written to Garmin. Returns the goal with its id, target pace and days to go.",
       inputSchema: raceGoalInput,
       annotations: LOCAL_WRITE,
     },
@@ -109,7 +148,8 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
     "list_race_goals",
     {
       title: "List race goals",
-      description: "Saved race goals, split into upcoming (with days to go) and past, each with target time and pace.",
+      description:
+        "Call when the user asks which races they are training for, or to find a goal's id. Returns upcoming goals with days to go, then past ones, each with target time and pace.",
       annotations: LOCAL_READ,
     },
     () => {
@@ -123,7 +163,7 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
     "delete_race_goal",
     {
       title: "Delete race goal",
-      description: "Deletes one saved race goal by id (from list_race_goals).",
+      description: "Call when the user drops a saved race goal. Deletes it by its id from list_race_goals.",
       inputSchema: z.object({ id: z.number().int().positive().describe("Race goal id from list_race_goals") }),
       annotations: LOCAL_DELETE,
     },
@@ -141,14 +181,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "List activities",
       description:
-        `Activities that started between two dates (${TIME_ZONE}): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE}`,
+        `Call when the user asks which workouts they did on given days, or to find an activity's id. Returns per activity: id, date and start time, type, duration, distance, average pace (running, walking, hiking), average and max HR, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE} ${DEFAULT_RANGE} For totals against an earlier period, use compare_periods.`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
     async (args) => {
       const range = toRange(args);
       const [activities, fresh] = await Promise.all([data.activities(range), freshness(data, range)]);
-      return json({ ...fresh, activities: activities.map(activityListItem) });
+      return json({ range, ...fresh, activities: activities.map(activityListItem) });
     },
   );
 
@@ -157,7 +197,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get activity",
       description:
-        "One activity in detail: elapsed time, and moving time for foot and cycling sports; time per heart-rate zone; strength sets/reps; training load, training effect and its label, and the RPE (1-10) and feel entered in Garmin Connect; power when recorded; average speed in km/h for cycling; for running, walking and hiking also grade-adjusted pace, running dynamics and Garmin's fastest 1k/mile/5k/10k/half/marathon within the activity; elevation, Body Battery change, estimated sweat loss, event type (race or not), set_personal_record (true when the activity set at least one Garmin personal record; which one is not available), and Garmin's split summaries.",
+        "Call when the user asks about one workout in detail. Returns its list_activities fields plus time per HR zone; moving (foot and cycling) and elapsed time; strength sets and reps; training effect label, and the RPE (1-10) and feel entered in Garmin Connect; power; cycling speed (km/h); for running, walking and hiking grade-adjusted pace, running dynamics and Garmin's fastest 1k to marathon within it; elevation; Body Battery change; sweat loss; event type (race or not); set_personal_record (which record is not known); Garmin's splits. For laps, use get_activity_laps.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
@@ -172,7 +212,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get activity laps and run analysis",
       description:
-        "Parsed from the activity's original FIT file. laps: index, lap trigger (manual, distance, time, sessionEnd, ...), duration, distance, average pace, average/max heart rate and average cadence. analysis (running, walking and hiking; null otherwise), weighted by time over moving periods: efficiency factor (speed in m/min per heartbeat), the same for each half, aerobic decoupling % between halves (under 5% steady, 5-10% moderate drift, over 10% large; only meaningful for steady efforts of 20+ minutes), heart-rate drift and pace variability % (high values mean intervals or stops, so decoupling does not apply), and best_efforts: the fastest time in seconds for each distance in meters (1k to marathon) over a stretch with no rest, a rest being 30+ seconds in a row covering distance slower than 9:00/km.",
+        "Call when the user asks about the laps or intervals of one workout, or how steady a run was. Returns laps (trigger, duration, distance, pace, average and max HR, cadence) and, for running, walking and hiking, analysis: efficiency factor (speed per heartbeat) overall and per half, aerobic decoupling % (under 5% steady, over 10% large; meaningful only for steady efforts of 20+ minutes), heart-rate drift, pace variability % (high means intervals or stops, so ignore decoupling) and best_efforts (fastest seconds per distance in meters, with no rest inside). analysis is null for other sports.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
@@ -186,17 +226,19 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_sleep",
     {
       title: "Get sleep",
-      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in ${TIME_ZONE}, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
-      inputSchema: dateRange,
+      description:
+        `Call when the user asks how they slept over given nights. Returns per night, keyed by wake-up date: total, deep, light, REM and awake time, score and rating, sleep start and end, Garmin's sleep need (minutes). detail "full" adds score feedback and factors, breathing rate, sleep stress, average HR, awakenings, naps and next night's need. ${MISSING_NOTE} ${FRESHNESS_NOTE} ${DEFAULT_RANGE} For last night alone, get_today is enough.`,
+      inputSchema: rangeWithDetail,
       annotations: READ_ONLY,
     },
-    async (args) => {
+    async ({ detail, ...args }) => {
       const range = toRange(args);
       const [nights, fresh] = await Promise.all([data.daily("sleep", range), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
-        days: nights.map(sleepView),
+        days: nights.map(detail === "full" ? sleepView : sleepBriefView),
       });
     },
   );
@@ -206,7 +248,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get HRV",
       description:
-        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline for the weekly average (below low_below_ms is LOW; from balanced_from_ms to balanced_to_ms is BALANCED; between low_below_ms and balanced_from_ms, or above balanced_to_ms, is UNBALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+        `Call when the user asks about heart-rate variability over given nights. Returns per night: average HRV (ms), 5-minute high, Garmin's status, weekly average and feedback, Garmin's baseline for the weekly average (LOW below low_below_ms, BALANCED from balanced_from_ms to balanced_to_ms, else UNBALANCED; null for about 3 weeks) and a 7-night rolling mean. ${MISSING_NOTE} ${FRESHNESS_NOTE} ${DEFAULT_RANGE} To see it as a chart, use show_hrv_chart.`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -214,6 +256,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       const range = toRange(args);
       const [nights, fresh] = await Promise.all([data.daily("hrv", hrvFetchRange(range)), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
         days: hrvDays(nights, range),
@@ -225,17 +268,19 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_daily_summary",
     {
       title: "Get daily summary",
-      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity/uncategorized); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
-      inputSchema: dateRange,
+      description:
+        `Call when the user asks about resting HR, stress, Body Battery or steps on given days. Returns per day: resting HR, average stress, Body Battery min/max/latest, steps, moderate and vigorous intensity minutes, active and total calories. detail "full" adds max stress, minutes per stress level, Body Battery charged and drained with their causes, breathing rate and goals. ${MISSING_NOTE} ${FRESHNESS_NOTE} ${DEFAULT_RANGE} For a trend, use get_trend.`,
+      inputSchema: rangeWithDetail,
       annotations: READ_ONLY,
     },
-    async (args) => {
+    async ({ detail, ...args }) => {
       const range = toRange(args);
       const [days, fresh] = await Promise.all([data.daily("daily_summary", range), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(days.map((day) => day.calendarDate))),
-        days: days.map(dailySummaryView),
+        days: days.map(detail === "full" ? dailySummaryView : dailySummaryBriefView),
       });
     },
   );
@@ -244,14 +289,15 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_vo2max",
     {
       title: "Get VO2 max",
-      description: `Daily VO2 max estimates (running/generic and cycling) for days where Garmin recorded one; Garmin updates it only after some activities, so most days have none. ${FRESHNESS_NOTE}`,
+      description:
+        `Call when the user asks about their VO2 max estimates. Returns running/generic and cycling VO2 max for each day Garmin recorded one; it updates only after some activities, so most days have none. ${FRESHNESS_NOTE} ${DEFAULT_RANGE} For the direction over weeks, use get_trend.`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
     async (args) => {
       const range = toRange(args);
       const [days, fresh] = await Promise.all([data.daily("vo2max", range), freshness(data, range)]);
-      return json({ ...fresh, days: days.map(vo2maxView) });
+      return json({ range, ...fresh, days: days.map(vo2maxView) });
     },
   );
 
@@ -259,7 +305,8 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_hr_zones",
     {
       title: "Get heart rate zones",
-      description: "Configured heart rate zones per sport with min/max bpm, max HR, resting HR and lactate threshold HR.",
+      description:
+        "Call when the user asks about their heart-rate zones. Returns the zones configured in Garmin per sport with min and max bpm, and the max, resting and lactate threshold HR behind them. get_athlete_context adds the measured resting HR.",
       annotations: READ_ONLY,
     },
     async () => json((await data.heartRateZones()).map(hrZonesView)),
@@ -270,11 +317,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get training load",
       description:
-        "Training load status on a day, computed from Garmin training load of all activities: fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load, low/moderate/high intensity split, and the last 14 days of daily load. notes says which numbers are not yet meaningful because history is short; method states every formula.",
-      inputSchema: asOfDate,
+        `Call when the user asks about fitness, fatigue, form or whether load is rising too fast. Returns for one day, from the Garmin training load of all activities: history_days, fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load and intensity split, and notes on numbers that need more history. detail "full" adds the last 14 days' load and a method string with the formulas. Defaults to today. To show it over time, use show_training_load_chart.`,
+      inputSchema: analysisInput,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await trainingLoadReport(data, date ?? localToday())),
+    async ({ date, detail }) => {
+      const report = await trainingLoadReport(data, date ?? localToday());
+      return json(detail === "full" ? report : trainingLoadSummary(report));
+    },
   );
 
   server.registerTool(
@@ -282,11 +332,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get readiness",
       description:
-        "Morning readiness check for a day: a green/amber/red verdict (or insufficient_data while baselines build) with every flag and the rule behind it; personal baselines for HRV, resting HR, sleep hours, overnight breathing and stress (7-day mean vs the 60 days before, normal band ± 0.5 SD, status below/within/above); sleep debt against Garmin's sleep need over 7 and 14 nights and bedtime/wake-time regularity; an illness watch (resting HR up 2 days with HRV down or breathing up); and current form and load-spike status. Rule-based, not a medical assessment.",
-      inputSchema: asOfDate,
+        `Call when the user asks in depth whether they have recovered or are ready to train; get_today has the verdict alone. Returns a green/amber/red verdict (insufficient_data while baselines build) with each flag and its rule; HRV, resting HR, sleep, breathing and stress as 7-day mean against the 60 days before (below, within or above); sleep debt against Garmin's sleep need over 7 and 14 nights, and bedtime and wake-time regularity; an illness watch; form and load spike. Rule-based, not medical. detail "full" adds a method string. Defaults to today.`,
+      inputSchema: analysisInput,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await readinessReport(data, date ?? localToday())),
+    async ({ date, detail }) => {
+      const report = await readinessReport(data, date ?? localToday());
+      return json(detail === "full" ? report : readinessSummary(report));
+    },
   );
 
   server.registerTool(
@@ -294,11 +347,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get running performance",
       description:
-        "Running fitness from the last 90 days. fitness gives a VDOT from up to three sources and which one predictions use: race (fastest run marked as a race in Garmin; used whenever there is one), otherwise the higher of heart_rate (from pace vs heart rate on steady runs; states the max and resting HR it assumes) and best_effort (fastest continuous stretch of 5 km or more in any run). Also predicted 5k/10k/half/marathon times with pace (plus Riegel when from a race, and what heart rate and the best effort each predict on their own), Daniels-style training paces, best efforts per distance (fastest stretch with no rest inside, found in the activity files, so interval sessions count only for reps run without a break; flagged when from a race), an efficiency/decoupling trend per run of 20+ minutes, and for each upcoming race goal the predicted time, gap to target in seconds (positive = slower than target) and the VDOT the target needs. Garmin's own race predictor is not available in the API, so numbers can differ from the watch.",
-      inputSchema: asOfDate,
+        `Call when the user asks about running fitness, race predictions, training paces or a race goal. Returns, from the last 90 days of runs: VDOT and which source predictions use (race, heart_rate or best_effort); predicted 5k to marathon times and paces; training paces; best efforts per distance; efficiency and decoupling of the 5 latest runs of 20+ minutes; per upcoming race goal the predicted time, gap_s (positive = slower than target) and VDOT needed; notes. Times can differ from the watch's own predictor. detail "full" lists every such run and adds a method string. Defaults to today.`,
+      inputSchema: analysisInput,
       annotations: READ_ONLY,
     },
-    async ({ date }) => json(await runningReport(data, goals, date ?? localToday())),
+    async ({ date, detail }) => {
+      const report = await runningReport(data, goals, date ?? localToday());
+      return json(detail === "full" ? report : runningSummary(report));
+    },
   );
 
   server.registerTool(
@@ -306,19 +362,24 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get weekly report",
       description:
-        "Seven days starting at week_start: running km, run count, longest run (duration, average HR), time per HR zone across all activities, average sleep, average resting HR, and the week's average HRV compared with the previous 4 weeks.",
-      inputSchema: z.object({ week_start: isoDate.describe("First day of the week, YYYY-MM-DD (usually a Monday)") }),
+        "Call when the user asks how a calendar week went. Returns for the 7 days from week_start: running km, run count, longest run, time per HR zone across all activities, average sleep, average resting HR, and the week's HRV against the 4 weeks before. Defaults to the current week, from Monday. To compare any two stretches of days, use compare_periods.",
+      inputSchema: z.object({
+        week_start: isoDate
+          .optional()
+          .describe("First day of the week, YYYY-MM-DD (usually a Monday); defaults to the Monday of the current week"),
+      }),
       annotations: READ_ONLY,
     },
     async ({ week_start }) => {
-      const week = weekRange(week_start);
+      const weekStart = week_start ?? mondayOf(localToday());
+      const week = weekRange(weekStart);
       const [activities, sleep, dailySummaries, hrv] = await Promise.all([
         data.activities(week),
         data.daily("sleep", week),
         data.daily("daily_summary", week),
-        data.daily("hrv", { start: hrvBaselineRange(week_start).start, end: week.end }),
+        data.daily("hrv", { start: hrvBaselineRange(weekStart).start, end: week.end }),
       ]);
-      return json(weeklyReport({ weekStart: week_start, activities, sleep, dailySummaries, hrv }));
+      return json(weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }));
     },
   );
 }

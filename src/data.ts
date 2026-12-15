@@ -10,7 +10,16 @@ import {
 import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
-import { type DailyKind, type DailyRecord, type FetchKind, type Store, type StoredActivity } from "./store.js";
+import {
+  REUSE_FETCH_MS,
+  type DailyKind,
+  type DailyRecord,
+  type FetchKind,
+  type NewestDates,
+  type Store,
+  type StoredActivity,
+  type SyncRun,
+} from "./store.js";
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
@@ -21,6 +30,9 @@ function clampToToday(range: DateRange): DateRange | null {
 }
 
 export class GarminData {
+  #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
+  readonly #refreshes = new Map<FetchKind, Promise<void>>();
+
   constructor(
     private readonly store: Store,
     private readonly client: GarminClient,
@@ -45,9 +57,23 @@ export class GarminData {
     const fetchedAt = Date.now();
     const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
     this.store.setActivityDetail(id, detail, fetchedAt);
+    return { ...this.#storedAgain(id), detail };
+  }
+
+  async activitySummary(id: number): Promise<SummarizedActivity> {
+    const stored = this.store.activity(id);
+    if (stored === undefined) return (await this.#fetchActivitySummary(id)).summary;
+    const date = localDateOfGarminGmt(stored.summary.startTimeGMT);
+    await this.activities({ start: date, end: date });
+    return this.#storedAgain(id).summary;
+  }
+
+  #storedAgain(id: number): StoredActivity {
     const refreshed = this.store.activity(id);
-    if (refreshed === undefined) throw new Error(`Activity ${String(id)} is no longer in Garmin Connect`);
-    return { ...refreshed, detail };
+    if (refreshed === undefined) {
+      throw new Error(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
+    }
+    return refreshed;
   }
 
   cachedActivityFile(id: number): ParsedActivityFile | null {
@@ -69,19 +95,39 @@ export class GarminData {
     return this.store.dailyBetween(kind, clamped);
   }
 
-  async watchDataThrough(): Promise<string | null> {
+  async watchDataThrough(force = false): Promise<string | null> {
     const today = localToday();
-    const [summary] = await this.daily("daily_summary", { start: today, end: today });
+    const [summary] = await this.daily("daily_summary", { start: today, end: today }, force);
     const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
     return uploadedThrough ? localDateTime(parseGarminGmt(uploadedThrough)) : null;
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {
-    return this.client.heartRateZones();
+    const fetchedAt = Date.now();
+    if (this.#zones === undefined || fetchedAt - this.#zones.fetchedAt >= REUSE_FETCH_MS) {
+      const zones = this.client.heartRateZones();
+      this.#zones = { fetchedAt, zones };
+      zones.catch(() => {
+        if (this.#zones?.zones === zones) this.#zones = undefined;
+      });
+    }
+    return this.#zones.zones;
   }
 
   activityIdsToParse(range: DateRange): number[] {
     return this.store.activityIdsToParse(range);
+  }
+
+  newestDates(): NewestDates {
+    return this.store.newestDates();
+  }
+
+  earliestWatchDate(): string | null {
+    return this.store.earliestWatchDate();
+  }
+
+  lastSyncRun(): SyncRun | undefined {
+    return this.store.lastSyncRun();
   }
 
   async #fetchActivitySummary(id: number): Promise<ActivityWithDetail> {
@@ -90,7 +136,11 @@ export class GarminData {
     const date = localDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
-    if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);
+    if (stored === undefined) {
+      throw new Error(
+        `Garmin returned activity ${String(id)} but not in the activity list for its day, so it may have just been deleted. Use list_activities to find current activity IDs.`,
+      );
+    }
     this.store.setActivityDetail(id, detail, fetchedAt);
     return { ...stored, detail };
   }
@@ -121,7 +171,24 @@ export class GarminData {
     }
   }
 
-  async #refresh(
+  #refresh(
+    kind: FetchKind,
+    range: DateRange,
+    force: boolean,
+    fetchRange: (range: DateRange) => Promise<void>,
+  ): Promise<void> {
+    const refresh = (this.#refreshes.get(kind) ?? Promise.resolve()).then(() =>
+      this.#fetchStale(kind, range, force, fetchRange),
+    );
+    const settled = refresh.catch(() => undefined);
+    this.#refreshes.set(kind, settled);
+    void settled.then(() => {
+      if (this.#refreshes.get(kind) === settled) this.#refreshes.delete(kind);
+    });
+    return refresh;
+  }
+
+  async #fetchStale(
     kind: FetchKind,
     range: DateRange,
     force: boolean,

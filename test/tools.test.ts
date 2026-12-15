@@ -1,65 +1,25 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHARTS_URI, registerChartTools } from "../src/charts.js";
-import { GarminData } from "../src/data.js";
+import { CHARTS_URI } from "../src/charts.js";
 import { localDateTime } from "../src/dates.js";
-import { openDatabase } from "../src/db.js";
-import { GarminClient } from "../src/garmin/client.js";
-import { GoalStore } from "../src/goals.js";
-import { Store } from "../src/store.js";
-import { registerTools } from "../src/tools.js";
-
-const TOKEN = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url")}.y`;
-
-type GarminRoute = (url: URL) => Response;
-
-function stubGarmin(route: GarminRoute): void {
-  vi.stubGlobal("fetch", (input: URL) =>
-    Promise.resolve(input.pathname.startsWith("/personalapitoken-service") ? new Response(TOKEN) : route(input)),
-  );
-}
-
-const CHART_HTML = "<!doctype html><title>charts</title>";
-
-async function connect(): Promise<Client> {
-  const server = new McpServer({ name: "garmin-test", version: "1" });
-  const db = openDatabase(":memory:");
-  const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
-  registerTools(server, data, new GoalStore(db));
-  registerChartTools(server, data, CHART_HTML);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(clientTransport);
-  return client;
-}
-
-async function callError(name: string, args: Record<string, unknown>): Promise<string> {
-  const result = await (await connect()).callTool({ name, arguments: args });
-  expect(result.isError).toBe(true);
-  const [content] = result.content as { type: string; text: string }[];
-  return content?.text ?? "";
-}
+import { dailySummaryView, sleepView } from "../src/views.js";
+import {
+  callError,
+  callJson,
+  CHART_HTML,
+  connect,
+  dailySummary,
+  freezeMadridEvening,
+  sleepNight,
+  stubGarmin,
+  TODAY,
+  YESTERDAY,
+} from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-const TODAY = "2026-12-07";
-const YESTERDAY = "2026-12-06";
-
-function freezeMadridEvening(): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(`${TODAY}T20:00:00Z`));
-}
-
-async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const result = await (await connect()).callTool({ name, arguments: args });
-  const [content] = result.content as { type: string; text: string }[];
-  return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
-}
 
 describe("range limits", () => {
   it("refuses ranges longer than 92 days and says how to narrow them", async () => {
@@ -84,6 +44,56 @@ describe("range limits", () => {
   });
 });
 
+describe("default dates", () => {
+  function stubNoData(): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      if (url.pathname.startsWith("/hrv-service")) return Response.json({ hrvSummaries: [] });
+      return Response.json([]);
+    });
+  }
+
+  it("answers for the last 7 days ending today when no dates are given, and says which days it used first", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    const sleep = await callJson("get_sleep", {});
+    expect(Object.keys(sleep)[0]).toBe("range");
+    expect(sleep["range"]).toEqual({ start: "2026-12-01", end: TODAY });
+  });
+
+  it("runs from start_date through today, or covers the 7 days ending on end_date", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    expect((await callJson("get_vo2max", { start_date: "2026-12-04" }))["range"]).toEqual({ start: "2026-12-04", end: TODAY });
+    expect((await callJson("get_vo2max", { end_date: "2026-11-30" }))["range"]).toEqual({ start: "2026-11-24", end: "2026-11-30" });
+  });
+
+  it("names the end date it used when only start_date was given and the range is invalid", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    expect(await callError("get_vo2max", { start_date: "2026-12-09" })).toMatch(
+      /start_date 2026-12-09 is after end_date 2026-12-07 \(today, as end_date was not given\).*end_date on or after 2026-12-09/,
+    );
+    expect(await callError("get_vo2max", { start_date: "2026-01-01" })).toContain(
+      "start_date 2026-01-01 to end_date 2026-12-07 (today, as end_date was not given) covers 341 days",
+    );
+  });
+
+  it("reports on the current week when week_start is not given", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+    stubNoData();
+    expect((await callJson("get_weekly_report", {}))["week"]).toEqual({ start: TODAY, end: "2026-12-13" });
+  });
+
+  it("charts the last 7 days when no dates are given", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    const result = await (await connect()).callTool({ name: "show_hr_zones_chart", arguments: {} });
+    expect(result.structuredContent).toMatchObject({ start_date: "2026-12-01", end_date: TODAY });
+  });
+});
+
 describe("errors that tell the model what to do next", () => {
   it.each([403, 404])("points to list_activities when Garmin answers %i for an activity", async (status) => {
     stubGarmin(() => new Response("{}", { status }));
@@ -93,6 +103,78 @@ describe("errors that tell the model what to do next", () => {
   it("explains how to rotate the key when Garmin rejects it", async () => {
     vi.stubGlobal("fetch", () => Promise.resolve(new Response("Unauthorized", { status: 401 })));
     expect(await callError("get_hr_zones", {})).toContain("set-garmin-key.sh");
+  });
+
+  it("says Garmin did not answer in time and that trying again shortly is fine", async () => {
+    stubGarmin(() => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")));
+    expect(await callError("get_hr_zones", {})).toBe(
+      "Garmin did not answer within 30 seconds. This is usually temporary; try again in a minute.",
+    );
+  });
+
+  it("says Garmin could not be reached rather than showing the network error", async () => {
+    stubGarmin(() => Promise.reject(new TypeError("fetch failed")));
+    expect(await callError("get_hr_zones", {})).toBe(
+      "Garmin could not be reached (network error). This is usually temporary; try again in a minute.",
+    );
+  });
+
+  it("says to wait when Garmin rate-limits the server", async () => {
+    stubGarmin(() => new Response("Too Many Requests", { status: 429 }));
+    expect(await callError("get_hr_zones", {})).toMatch(/HTTP 429.*Wait a few minutes/);
+  });
+
+  it("puts a Garmin server error on Garmin's side and leaves out the page it returned", async () => {
+    stubGarmin(() => new Response("<html>Service Unavailable</html>", { status: 503 }));
+    const text = await callError("get_hr_zones", {});
+    expect(text).toMatch(/HTTP 503.*on Garmin's side, not this server.*Try again in a few minutes/);
+    expect(text).not.toContain("Service Unavailable");
+  });
+
+  it.each([
+    ["a page that is not JSON", () => new Response("<html>Maintenance</html>")],
+    ["JSON in a shape this server does not know", () => Response.json({ zones: "none" })],
+  ])("says the server needs an update when Garmin answers with %s", async (_shape, answer) => {
+    stubGarmin(answer);
+    const text = await callError("get_hr_zones", {});
+    expect(text).toBe(
+      "Garmin answered /biometric-service/heartRateZones/v2 with data this server cannot read; Garmin may have changed its API. Retrying will not help; tell the user the server needs an update.",
+    );
+  });
+
+  it("says the server needs an update when the token endpoint answers with something other than a token", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("not a token")));
+    expect(await callError("get_hr_zones", {})).toMatch(/personal-api-key\/token with data this server cannot read/);
+  });
+
+  function stubActivity(listed: () => boolean): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/activity-service")) {
+        return Response.json({ activityId: 9, activityTypeDTO: { typeKey: "running" }, summaryDTO: { startTimeGMT: `${TODAY}T17:00:00.0` } });
+      }
+      return Response.json(listed() ? [{ activityId: 9, startTimeGMT: `${TODAY} 17:00:00`, activityType: { typeKey: "running" } }] : []);
+    });
+  }
+
+  it("points to list_activities when an activity is missing from its day's list", async () => {
+    freezeMadridEvening();
+    stubActivity(() => false);
+    expect(await callError("get_activity", { id: 9 })).toMatch(/activity 9 .*may have just been deleted.*list_activities/);
+  });
+
+  it("points to list_activities when an activity was deleted after it was first fetched", async () => {
+    freezeMadridEvening();
+    let listed = true;
+    stubActivity(() => listed);
+    const client = await connect();
+    await client.callTool({ name: "get_activity", arguments: { id: 9 } });
+    listed = false;
+    vi.setSystemTime(Date.now() + 61_000);
+    const result = await client.callTool({ name: "get_activity", arguments: { id: 9 } });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      { type: "text", text: "Activity 9 is no longer in Garmin Connect. Use list_activities to find current activity IDs." },
+    ]);
   });
 });
 
@@ -151,6 +233,7 @@ describe("data freshness", () => {
       uploadedAt,
     );
     expect(await callJson("get_sleep", { start_date: "2026-12-04", end_date: "2026-12-05" })).toEqual({
+      range: { start: "2026-12-04", end: "2026-12-05" },
       missing_dates: ["2026-12-04", "2026-12-05"],
       days: [],
     });
@@ -160,12 +243,12 @@ describe("data freshness", () => {
     freezeMadridEvening();
     stubDailyData(syncedToday);
     const list = await callJson("list_activities", { start_date: YESTERDAY, end_date: TODAY });
-    expect(list).toEqual({ watch_data_through: uploadedAt, activities: [] });
+    expect(list).toEqual({ range: { start: YESTERDAY, end: TODAY }, watch_data_through: uploadedAt, activities: [] });
   });
 });
 
 describe("get_activity on a recent activity", () => {
-  it("picks up a type changed in Garmin Connect after the first call", async () => {
+  it("picks up a type changed in Garmin Connect a minute after the first call", async () => {
     freezeMadridEvening();
     let typeKey = "other";
     stubGarmin((url) => {
@@ -187,6 +270,7 @@ describe("get_activity on a recent activity", () => {
     };
     expect(await typeOf()).toBe("other");
     typeKey = "paddelball";
+    vi.setSystemTime(Date.now() + 61_000);
     expect(await typeOf()).toBe("paddelball");
   });
 });
@@ -207,6 +291,80 @@ describe("analytics tools on a new account", () => {
     expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 2, fitness_ctl: 0 });
     const readiness = await callJson("get_readiness", { date: TODAY });
     expect(readiness).toMatchObject({ as_of: TODAY, verdict: "insufficient_data", flags: [] });
+  });
+});
+
+describe("detail levels", () => {
+  function stubFullDays(): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/sleep-service")) return Response.json([sleepNight(YESTERDAY), sleepNight(TODAY)]);
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [dailySummary(YESTERDAY), dailySummary(TODAY)] });
+      if (url.pathname.startsWith("/hrv-service")) return Response.json({ hrvSummaries: [] });
+      return Response.json([]);
+    });
+  }
+
+  function firstDay(answer: Record<string, unknown>): Record<string, unknown> {
+    return (answer["days"] as Record<string, unknown>[])[0] ?? {};
+  }
+
+  it("give the main sleep fields per night by default, with the same names and values as detail full", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const range = { start_date: YESTERDAY, end_date: TODAY };
+    const full = firstDay(await callJson("get_sleep", { ...range, detail: "full" }));
+    const summary = firstDay(await callJson("get_sleep", range));
+    expect(full).toEqual(sleepView(sleepNight(YESTERDAY)));
+    expect(Object.keys(summary)).toEqual([
+      "date",
+      "total_s",
+      "total",
+      "deep_s",
+      "light_s",
+      "rem_s",
+      "awake_s",
+      "score",
+      "score_quality",
+      "sleep_start",
+      "sleep_end",
+      "sleep_need_min",
+    ]);
+    expect(full).toMatchObject(summary);
+  });
+
+  it("give the main daily summary fields per day by default, with the same names and values as detail full", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const range = { start_date: YESTERDAY, end_date: TODAY };
+    const full = firstDay(await callJson("get_daily_summary", { ...range, detail: "full" }));
+    const summary = firstDay(await callJson("get_daily_summary", range));
+    expect(full).toEqual(dailySummaryView(dailySummary(YESTERDAY)));
+    expect(Object.keys(summary)).toEqual([
+      "date",
+      "resting_hr",
+      "stress_avg",
+      "body_battery_min",
+      "body_battery_max",
+      "body_battery_latest",
+      "steps",
+      "intensity_minutes_moderate",
+      "intensity_minutes_vigorous",
+      "calories_active",
+      "calories_total",
+    ]);
+    expect(full).toMatchObject(summary);
+  });
+
+  it("leave the method and the daily load list out of the analysis summaries", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const { last_14_days, method: loadMethod, ...load } = await callJson("get_training_load", { detail: "full" });
+    expect(last_14_days).toHaveLength(2);
+    expect(loadMethod).toEqual(expect.any(String));
+    expect(await callJson("get_training_load", {})).toEqual(load);
+    const { method: readinessMethod, ...readiness } = await callJson("get_readiness", { detail: "full" });
+    expect(readinessMethod).toEqual(expect.any(String));
+    expect(await callJson("get_readiness", {})).toEqual(readiness);
   });
 });
 
@@ -279,7 +437,7 @@ describe("analysis dates", () => {
   it("refuses a day after today", async () => {
     freezeMadridEvening();
     stubGarmin(() => Response.json([]));
-    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today/);
+    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today.*leave it out to use today/);
   });
 });
 
@@ -415,8 +573,8 @@ describe("chart tools", () => {
 
   it("refuse a range that ends after today", async () => {
     freezeMadridEvening();
-    expect(await callError("show_training_load_chart", { start_date: YESTERDAY, end_date: "2026-12-08" })).toContain(
-      "end_date cannot be after today",
+    expect(await callError("show_training_load_chart", { start_date: YESTERDAY, end_date: "2026-12-08" })).toMatch(
+      /end_date cannot be after today.*leave end_date out to end today/,
     );
   });
 
@@ -425,5 +583,20 @@ describe("chart tools", () => {
     expect(await callError("show_training_load_chart", { start_date: "2026-01-01", end_date: "2026-12-01" })).toContain(
       "at most 92 days",
     );
+  });
+});
+
+describe("server instructions", () => {
+  it("reach the client, name the time zone and mention only tools the server registers", async () => {
+    const client = await connect();
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("YYYY-MM-DD in Europe/Madrid");
+    const names = new Set((await client.listTools()).tools.map((tool) => tool.name));
+    const mentioned = instructions.match(/\b[a-z0-9]+(?:_(?:[a-z0-9]+|\*))+/g) ?? [];
+    expect(mentioned.length).toBeGreaterThan(5);
+    for (const name of mentioned) {
+      const pattern = new RegExp(`^${name.replaceAll("*", "[a-z0-9_]+")}$`);
+      expect([...names].some((registered) => pattern.test(registered)), name).toBe(true);
+    }
   });
 });

@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { localMidnight } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import type { ActivityDetail, SummarizedActivity } from "../src/garmin/schemas.js";
@@ -9,6 +9,10 @@ import { GoalStore } from "../src/goals.js";
 import { Store } from "../src/store.js";
 
 const range = { start: "2026-12-01", end: "2026-12-05" };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function storeWith(fetched: Record<string, number>): Store {
   const store = new Store(openDatabase(":memory:"));
@@ -37,6 +41,13 @@ describe("Store.staleRanges", () => {
       "2026-12-05": afterEnd,
     });
     expect(store.staleRanges("sleep", range)).toEqual([{ start: "2026-12-02", end: "2026-12-02" }]);
+  });
+
+  it("refetches a day whose recorded fetch time is ahead of the clock", () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(localMidnight("2026-12-06"));
+    const store = storeWith({ "2026-12-05": localMidnight("2026-12-06") + 30_000 });
+    expect(store.staleRanges("sleep", { start: "2026-12-05", end: "2026-12-05" })).toHaveLength(1);
   });
 
   it("keeps fetch bookkeeping separate per data kind", () => {

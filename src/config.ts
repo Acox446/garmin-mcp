@@ -17,6 +17,10 @@ export function databasePath(): string {
   return join(dataDir, "garmin.db");
 }
 
+export function garminKeyExpiryPath(): string {
+  return join(requiredEnv("GARMIN_MCP_DATA_DIR"), "garmin-key-expiry");
+}
+
 export type ServerConfig = {
   port: number;
   publicUrl: URL;

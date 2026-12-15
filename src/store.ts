@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { addDays, eachDate, localDateOfGarminGmt, localMidnight, type DateRange } from "./dates.js";
 import type { Db } from "./db.js";
 import type { Lap, ParsedActivityFile, RunAnalysis } from "./fit.js";
@@ -33,6 +33,26 @@ const FINALITY_LAG_DAYS = 7;
 function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
   return (fetchedAt ?? 0) >= localMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 }
+
+export const REUSE_FETCH_MS = 60_000;
+
+function isFreshFetch(fetchedAt: number | undefined, now: number): boolean {
+  return fetchedAt !== undefined && fetchedAt <= now && now - fetchedAt < REUSE_FETCH_MS;
+}
+
+const LAST_SYNC_RUN = "last_sync_run";
+
+const syncRunSchema = z.object({
+  startedAt: z.number(),
+  finishedAt: z.number().nullable(),
+  failures: z.number(),
+  error: z.string().nullable(),
+});
+export type SyncRun = z.infer<typeof syncRunSchema>;
+
+export type NewestDates = Record<"activity" | DailyKind, string | null>;
+
+const HAS_WATCH_DATA = "json_extract(data, '$.includesWellnessData') = 1";
 
 type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
 
@@ -151,14 +171,46 @@ export class Store {
         .all(kind, range.start, range.end)
         .map((row) => [row.date, row.fetched_at]),
     );
+    const now = Date.now();
     const stale: DateRange[] = [];
     for (const date of eachDate(range)) {
-      if (isFinal(date, fetchedAt.get(date))) continue;
+      if (isFinal(date, fetchedAt.get(date)) || isFreshFetch(fetchedAt.get(date), now)) continue;
       const last = stale.at(-1);
       if (last !== undefined && addDays(last.end, 1) === date) last.end = date;
       else stale.push({ start: date, end: date });
     }
     return stale;
+  }
+
+  newestDates(): NewestDates {
+    const activity = this.db
+      .prepare<[], { date: string }>("SELECT start_date AS date FROM activities ORDER BY start_date DESC LIMIT 1")
+      .get();
+    const newestDaily = this.db.prepare<[DailyKind], { date: string }>(`
+      SELECT date FROM daily_records
+      WHERE kind = ? AND (kind <> 'daily_summary' OR ${HAS_WATCH_DATA})
+      ORDER BY date DESC LIMIT 1
+    `);
+    const daily = (kind: DailyKind): string | null => newestDaily.get(kind)?.date ?? null;
+    return {
+      activity: activity?.date ?? null,
+      sleep: daily("sleep"),
+      hrv: daily("hrv"),
+      daily_summary: daily("daily_summary"),
+      vo2max: daily("vo2max"),
+    };
+  }
+
+  earliestWatchDate(): string | null {
+    const row = this.db
+      .prepare<[], { date: string }>(`
+        SELECT start_date AS date FROM activities
+        UNION ALL
+        SELECT date FROM daily_records WHERE kind = 'daily_summary' AND ${HAS_WATCH_DATA}
+        ORDER BY date LIMIT 1
+      `)
+      .get();
+    return row?.date ?? null;
   }
 
   state(key: string): string | undefined {
@@ -171,5 +223,14 @@ export class Store {
     this.db
       .prepare("INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
       .run(key, value);
+  }
+
+  lastSyncRun(): SyncRun | undefined {
+    const value = this.state(LAST_SYNC_RUN);
+    return value === undefined ? undefined : syncRunSchema.parse(JSON.parse(value));
+  }
+
+  recordSyncRun(run: SyncRun): void {
+    this.setState(LAST_SYNC_RUN, JSON.stringify(run));
   }
 }

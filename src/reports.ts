@@ -1,9 +1,13 @@
-import { addDays, type DateRange } from "./dates.js";
+import { addDays, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { mapPresent, round } from "./units.js";
 import { activityListItem, formatDuration, totalZoneSeconds } from "./views.js";
 
 const RUN_TYPE = /run/;
+
+export function isRun(activity: SummarizedActivity): boolean {
+  return RUN_TYPE.test(activity.activityType.typeKey);
+}
 
 type WeeklyInputs = {
   weekStart: string;
@@ -24,10 +28,6 @@ export function hrvBaselineRange(weekStart: string): DateRange {
 function mean(values: (number | null | undefined)[]): number | null {
   const present = values.filter((value): value is number => typeof value === "number");
   return present.length === 0 ? null : present.reduce((sum, value) => sum + value, 0) / present.length;
-}
-
-function within({ start, end }: DateRange, date: string): boolean {
-  return date >= start && date <= end;
 }
 
 function hrvTrend(weekStart: string, hrv: HrvSummary[]) {
@@ -53,7 +53,7 @@ function longestRunView(run: SummarizedActivity) {
 }
 
 export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }: WeeklyInputs) {
-  const runs = activities.filter((activity) => RUN_TYPE.test(activity.activityType.typeKey));
+  const runs = activities.filter(isRun);
   const longestRun = runs.reduce<SummarizedActivity | null>(
     (longest, run) => ((run.duration ?? 0) > (longest?.duration ?? 0) ? run : longest),
     null,

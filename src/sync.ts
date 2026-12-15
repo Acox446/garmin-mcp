@@ -5,7 +5,7 @@ import { addDays, localDateOfGarminGmt, localToday, type DateRange } from "./dat
 import { openDatabase } from "./db.js";
 import { GarminClient } from "./garmin/client.js";
 import { readKeychainSecret } from "./keychain.js";
-import { DAILY_SCHEMAS, Store, type DailyKind } from "./store.js";
+import { DAILY_SCHEMAS, Store, type DailyKind, type SyncRun } from "./store.js";
 
 const RECENT_DAYS = 3;
 const BACKFILL_DONE = "backfill_completed_through";
@@ -37,8 +37,7 @@ async function parseActivityFiles(data: GarminData, range: DateRange): Promise<s
   return failures;
 }
 
-async function main(): Promise<void> {
-  const store = new Store(openDatabase(databasePath()));
+async function syncAll(store: Store): Promise<string[]> {
   const client = new GarminClient(() => readKeychainSecret("garmin-api-key"));
   const data = new GarminData(store, client);
   const today = localToday();
@@ -56,7 +55,21 @@ async function main(): Promise<void> {
     await syncRange(data, { start: addDays(today, -(RECENT_DAYS - 1)), end: today }, true);
   }
 
-  const failures = await parseActivityFiles(data, parseRange);
+  return parseActivityFiles(data, parseRange);
+}
+
+async function main(): Promise<void> {
+  const store = new Store(openDatabase(databasePath()));
+  const run: SyncRun = { startedAt: Date.now(), finishedAt: null, failures: 0, error: null };
+  store.recordSyncRun(run);
+  let failures: string[];
+  try {
+    failures = await syncAll(store);
+  } catch (error) {
+    store.recordSyncRun({ ...run, error: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
+  store.recordSyncRun({ ...run, finishedAt: Date.now(), failures: failures.length });
 
   if (failures.length > 0) {
     for (const failure of failures) log(`FAILED ${failure}`);

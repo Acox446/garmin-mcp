@@ -9,11 +9,14 @@ It uses only Garmin's official **Personal API**, runs on a Mac at home, and reac
 
 Ask Claude things like:
 
+- *"How am I today, and should I train hard?"*
 - *"How did I sleep this week compared with last month?"*
-- *"Am I ready for a hard session today?"*
+- *"Was this week's training better than last week's?"*
+- *"Is my resting heart rate trending down?"*
 - *"What 10k time am I in shape for, and how far am I from my spring half-marathon goal?"*
 - *"Show me the laps of yesterday's intervals and whether my heart rate drifted."*
 - *"Chart my HRV and training load for the last two months."*
+- *"Why is last night's sleep missing?"*
 
 ## Features
 
@@ -28,6 +31,12 @@ Ask Claude things like:
   - **A VDOT (Daniels-Gilbert)** from a run marked as a race, or else the higher of a heart-rate estimate from steady runs and your best continuous effort of 5 km or more.
   - **Race predictions** with Riegel alongside, **Daniels-style training paces**, and an **efficiency and aerobic-decoupling trend**.
 - **Race goals:** save a race's date, distance and target time; running performance then reports the predicted time, the gap to the target and the VDOT the target needs.
+
+**One call for the usual questions.** `get_today` answers "how am I today?" with last night's sleep and HRV, the readiness verdict, training load and recent activities. `get_athlete_context` gives Claude your zones, fitness, paces and race goals at the start of a training conversation. Answers carry the main numbers by default and every field on request.
+
+**Comparisons and trends.** Compare a stretch of days with the one before, tell whether one metric is rising or falling, put activities side by side, or find the runs most like one, with the arithmetic done on the server.
+
+**Says what is wrong.** `server_status` checks Garmin live and reports the newest cached data, the last nightly sync and the Garmin key's expiry date, with what to do about each. `get_today` warns from 30 days before the key expires, and tool errors say what to try next.
 
 **Charts in the conversation.** HRV trend, training load (fitness, fatigue and form) and weekly time in heart-rate zones render as interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inside Claude, with hover details, a data table, and light and dark themes.
 
@@ -44,7 +53,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   discovery, dynamic client registration, consent page,          │
                               │   GitHub sign-in (one allowed user ID), PKCE, rotating tokens     │
                               │ /mcp: streamable HTTP, stateless, bearer auth                     │
-                              │   18 tools ─▶ cache-first data layer + analytics                  │
+                              │   25 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
@@ -54,7 +63,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                                        nightly sync (launchd, 04:30)
 ```
 
-**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are always live. Range tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
+**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are fetched again when read. A day fetched less than a minute ago is reused, and a call that needs a kind of data already being fetched waits for that fetch and reuses it, so tools called together or within a minute ask Garmin once per kind of data for the days they share. Heart-rate zones are reused for a minute as well; `server_status` always asks Garmin live. Data tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
 
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
@@ -63,33 +72,71 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 ## Tools
 
-Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. Date-range tools accept at most 92 days per call. `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
+Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. The server also sends Claude short instructions on which tool to start with and when to prefer the comparison tools.
+
+Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
+
+`get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the three analysis tools, a `method` text that states every formula.
+
+### Start here
 
 | Tool | Returns |
 | --- | --- |
-| `list_activities(start_date, end_date)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
+| `get_today()` | Last night's sleep and HRV, today's daily summary, the readiness verdict with its flags and sleep debt, training load, yesterday's and today's activities, the next race goal, and a warning from 30 days before the Garmin key expires |
+| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
+
+### Data
+
+| Tool | Returns |
+| --- | --- |
+| `list_activities(start_date?, end_date?)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
 | `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries |
 | `get_activity_laps(id)` | Per lap from the FIT file: trigger, duration, distance, pace, avg/max HR, cadence. Also a run analysis: efficiency, aerobic decoupling, HR drift, pace variability, rest-free best efforts. |
-| `get_sleep(start_date, end_date)` | Per night: total, deep, light, REM, awake, score and its factors, start/end, breathing rate, sleep stress, average HR, awakenings, naps, Garmin's sleep need |
-| `get_hrv(start_date, end_date)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night rolling mean |
-| `get_daily_summary(start_date, end_date)` | Resting HR, stress and minutes per stress band, Body Battery and its charge/drain events, breathing rate, steps, intensity minutes, calories |
-| `get_vo2max(start_date, end_date)` | Daily VO2 max (running/generic, cycling) |
+| `get_sleep(start_date?, end_date?, detail?)` | Per night: total, deep, light, REM, awake, score, start/end, Garmin's sleep need; in full also the score factors, breathing rate, sleep stress, average HR, awakenings and naps |
+| `get_hrv(start_date?, end_date?)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night rolling mean |
+| `get_daily_summary(start_date?, end_date?, detail?)` | Resting HR, stress, Body Battery, steps, intensity minutes, calories; in full also minutes per stress band, Body Battery charge/drain events and breathing rate |
+| `get_vo2max(start_date?, end_date?)` | Daily VO2 max (running/generic, cycling) |
 | `get_hr_zones()` | Configured HR zones per sport |
-| `get_weekly_report(week_start)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks |
-| `get_training_load(date?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split, last 14 days of load |
-| `get_readiness(date?)` | Green/amber/red verdict with each flag's rule, personal baselines, sleep debt and regularity, illness watch |
-| `get_running_performance(date?)` | Best efforts, VDOT and where it came from, race predictions, training paces, efficiency/decoupling trend, gap to each upcoming race goal |
+| `get_weekly_report(week_start?)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks; defaults to the current week |
+
+### Analysis
+
+| Tool | Returns |
+| --- | --- |
+| `get_training_load(date?, detail?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split; in full also the last 14 days of load |
+| `get_readiness(date?, detail?)` | Green/amber/red verdict with each flag's rule, personal baselines, sleep debt and regularity, illness watch |
+| `get_running_performance(date?, detail?)` | Best efforts, VDOT and where it came from, race predictions, training paces, efficiency/decoupling of the latest runs (every run in full), gap to each upcoming race goal |
+
+### Comparisons
+
+| Tool | Returns |
+| --- | --- |
+| `compare_periods(start_date?, end_date?, previous_start_date?)` | Training totals, daily averages and per-sport totals of a period and of the one before it (or one starting on `previous_start_date`), with the change |
+| `get_trend(metric, start_date?, end_date?, detail?)` | Mean, min, max, latest value, slope per week and change against the period before for one metric: resting HR, HRV, sleep hours or score, stress, steps, Body Battery max, VO2 max, training load or running km; in full also every daily value |
+| `compare_activities(ids)` | 2 to 5 activities side by side with their run analysis, and each one's difference from the first |
+| `find_similar_activities(id, days?)` | Activities of the same type within 20% of its distance (or duration, under 500 m) in the last `days` (180 by default), newest first, with its pace rank among them |
+
+### Goals
+
+| Tool | Returns |
+| --- | --- |
 | `set_race_goal`, `list_race_goals`, `delete_race_goal` | Race goals (date, distance, optional target time and name), stored on this server |
 
 ### Charts
 
-These tools take a range of up to 92 days ending no later than today, return the plotted numbers as JSON, and also render an interactive chart in Claude clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps); other clients get the numbers only. They share one view, `ui://garmin/charts.html`, a single self-contained HTML file built from `ui/`. It loads nothing from the network and takes its background, text colours and fonts from the host theme.
+These tools take a range of up to 92 days ending no later than today, by default the last 7 days like the other range tools, return the plotted numbers as JSON, and also render an interactive chart in Claude clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps); other clients get the numbers only. They share one view, `ui://garmin/charts.html`, a single self-contained HTML file built from `ui/`. It loads nothing from the network and takes its background, text colours and fonts from the host theme.
 
 | Tool | Chart |
 | --- | --- |
-| `show_hrv_chart(start_date, end_date)` | Nightly HRV dots, the 7-night mean, and Garmin's balanced range |
-| `show_training_load_chart(start_date, end_date)` | Daily load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below |
-| `show_hr_zones_chart(start_date, end_date)` | Minutes in each HR zone per Monday-to-Sunday week, across all activities |
+| `show_hrv_chart(start_date?, end_date?)` | Nightly HRV dots, the 7-night mean, and Garmin's balanced range |
+| `show_training_load_chart(start_date?, end_date?)` | Daily load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below |
+| `show_hr_zones_chart(start_date?, end_date?)` | Minutes in each HR zone per Monday-to-Sunday week, across all activities |
+
+### Status
+
+| Tool | Returns |
+| --- | --- |
+| `server_status()` | Whether Garmin answers right now, how far today's watch upload reaches, the newest cached date per data type, the last nightly sync, the Garmin key's recorded expiry date and days left, and notes on what to do |
 
 ### Garmin endpoints used
 
@@ -134,7 +181,7 @@ The API key is exchanged for a short-lived bearer token at `/personalapitoken-se
    | `LABEL_PREFIX` | Prefix for the launchd labels, e.g. `com.yourname.garmin-mcp` |
    | `PORT`, `TUNNEL_NAME` | Local port and Cloudflare tunnel name |
 
-3. **Garmin key.** Create a key at <https://connect.garmin.com/app/settings/personalApiToken> (it is shown only once and expires after at most a year), then run `scripts/set-garmin-key.sh`. The script checks the key against Garmin before storing it in the Keychain.
+3. **Garmin key.** Create a key at <https://connect.garmin.com/app/settings/personalApiToken> (it is shown only once and expires after at most a year), then run `scripts/set-garmin-key.sh`. The script checks the key against Garmin before storing it in the Keychain, then asks for the expiry date shown on Garmin's key page.
 4. **GitHub OAuth App.** At <https://github.com/settings/developers> → OAuth Apps → New OAuth App, set the homepage to `https://<PUBLIC_HOSTNAME>` and the callback to `https://<PUBLIC_HOSTNAME>/oauth/github/callback`. Generate a client secret, then run `scripts/set-github-oauth.sh`.
 5. **Tunnel.** Run `cloudflared tunnel login` and pick your zone, then `scripts/setup-tunnel.sh`. It creates the tunnel, adds the DNS route and writes `~/.cloudflared/<TUNNEL_NAME>.yml`.
 6. **Services.** Run `scripts/install-services.sh`. It builds the project, renders the three LaunchAgents into `~/Library/LaunchAgents/` with this Mac's paths and settings, and loads them.
@@ -154,13 +201,15 @@ No secret is stored in the repository, in environment files or in the launchd pl
 
 The Cloudflare tunnel credentials stay in `~/.cloudflared/`.
 
+Garmin does not tell the server when its key expires, so `scripts/set-garmin-key.sh` asks for the expiry date after storing the key; pressing Enter skips the question and clears any date recorded before. `scripts/set-garmin-key-expiry.sh YYYY-MM-DD` records or corrects the date later. It is kept in `data/garmin-key-expiry`, which is not a secret. From 30 days before that date, `server_status` and `get_today` warn that the key needs rotating.
+
 The LaunchAgents run in the logged-in GUI session, where the login keychain is unlocked. Over SSH the keychain is locked, so the scripts ask for your macOS login password; running them in Terminal on the Mac itself (or through Screen Sharing) avoids that.
 
 ### Rotating keys
 
 Garmin Personal API keys expire after at most a year. When a key expires, tools answer `Garmin rejected the personal API key …` and the sync logs the same message.
 
-1. Create a new key on the Garmin page above and run `scripts/set-garmin-key.sh`. The script replaces the Keychain item only if Garmin accepts the new key.
+1. Create a new key on the Garmin page above and run `scripts/set-garmin-key.sh`. The script replaces the Keychain item only if Garmin accepts the new key, then records the new key's expiry date.
 2. Restart the server so it drops its cached token: `launchctl kickstart -k gui/$(id -u)/<LABEL_PREFIX>.server`.
 3. Revoke the old key.
 
@@ -181,6 +230,7 @@ curl http://127.0.0.1:<PORT>/healthz                                   # local h
 curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 401 + WWW-Authenticate
 ```
 
+- **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, unreadable files, error) in the database.
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
 - **After a reboot:** LaunchAgents start only when you log in, so the server, the tunnel and the sync stay down until you do. Enable automatic login if you can; with FileVault on, macOS does not allow it, and you have to log in at the Mac after every restart.
 - **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files.
@@ -209,9 +259,13 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/garmin/` | Personal API client and response schemas (zod); ranges are split into 28-day chunks |
 | `src/store.ts`, `src/data.ts`, `src/db.ts` | SQLite cache, freshness rules and migrations |
 | `src/fit.ts` | FIT decoding: laps, run analysis, rest-free best efforts |
-| `src/tools.ts`, `src/views.ts`, `src/reports.ts` | MCP tools and the JSON they return |
+| `src/register.ts` | The list of tools and the instructions sent to Claude |
+| `src/tools.ts`, `src/views.ts`, `src/reports.ts` | Data, analysis and goal tools and the JSON they return |
+| `src/overview.ts` | `get_today` and `get_athlete_context` |
+| `src/compare.ts`, `src/periods.ts`, `src/trend.ts`, `src/activity-comparison.ts`, `src/metrics.ts` | Comparison and trend tools |
+| `src/status.ts` | `server_status` and the Garmin key expiry warnings |
 | `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |
-| `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance (pure functions) |
+| `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance, trend statistics (pure functions) |
 | `src/goals.ts` | Race goals |
 | `src/sync.ts` | Nightly sync and backfill |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates; setup and secret scripts |
@@ -221,7 +275,9 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 - **macOS only** as written: it relies on the Keychain and launchd. The code itself is plain Node, so a Linux port mostly means swapping the secret store and the service manager.
 - **One user:** one Garmin account and one allowed GitHub account per deployment.
 - **Garmin's own race predictor, training readiness and training status** are not in the Personal API, so the server computes its own estimates. They will not match the watch exactly.
-- **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle.
+- **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle. Comparisons and trends give a change only when both periods have data, and a trend's slope needs at least 5 days with a value. They leave out the days before the first day with any data, a day of watch data or an activity, whichever comes first, and say so in a note.
+- **Today is not over.** Comparisons and trends count today's training as partial and leave today out of step, stress and Body Battery averages.
+- **The key's expiry date is typed in by hand.** Garmin does not report it, so the warnings are only as good as the date recorded.
 - **The OAuth server is deprecated upstream.** It is built on `@modelcontextprotocol/server-legacy`, which is frozen, and has to be replaced before MCP SDK v3.
 
 ## Disclaimer

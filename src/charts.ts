@@ -2,10 +2,10 @@ import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@model
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { ChartData, HrvChart, HrZonesChart } from "./chart-types.js";
 import type { GarminData } from "./data.js";
-import { eachDate, localDateOfGarminGmt, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
+import { eachDate, localDateOfGarminGmt, mondayOf, type DateRange } from "./dates.js";
 import type { HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { dailyLoadReport } from "./insights.js";
-import { dateRange, READ_ONLY, toRange } from "./tools.js";
+import { pastRange, READ_ONLY, toRange } from "./tools.js";
 import { round } from "./units.js";
 import { hrvDays, hrvFetchRange, totalZoneSeconds } from "./views.js";
 
@@ -53,12 +53,7 @@ function chartResult(chart: ChartData): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(chart) }], structuredContent: chart };
 }
 
-const SHOWS = "Shows an interactive chart in Claude and returns the plotted numbers.";
-
-const pastRange = dateRange.refine(
-  ({ end_date }) => end_date <= localToday(),
-  `end_date cannot be after today (${TIME_ZONE}); charts show only days that have happened`,
-);
+const CHART_RANGE = "Defaults to the last 7 days; at most 92, ending today at the latest.";
 
 export function registerChartTools(server: McpServer, data: GarminData, html: string): void {
   registerAppResource(
@@ -75,7 +70,8 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_hrv_chart",
     {
       title: "Show HRV chart",
-      description: `${SHOWS} Nightly average HRV (ms), its rolling 7-night mean and Garmin's balanced baseline range, per night between two dates (${TIME_ZONE}). Use when the user wants to see their HRV trend; use get_hrv for the numbers alone.`,
+      description:
+        `Call when the user wants to see their HRV trend. Shows an interactive chart of nightly HRV, its 7-night mean and Garmin's balanced range, and returns the plotted numbers. ${CHART_RANGE} For the numbers alone, use get_hrv.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,
@@ -92,7 +88,8 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_training_load_chart",
     {
       title: "Show training load chart",
-      description: `${SHOWS} Daily Garmin training load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below, per day between two dates (${TIME_ZONE}); computed with get_training_load's method from history_start, the first day with data in the 180 days before end_date. Use when the user wants to see their load trend; use get_training_load for today's status.`,
+      description:
+        `Call when the user wants to see how fitness, fatigue and form developed. Shows an interactive chart of daily Garmin training load with fitness (CTL), fatigue (ATL) and form (TSB), and returns the plotted numbers; fitness builds up from history_start, the first day with data in the 180 days before end_date. ${CHART_RANGE} For one day's status, use get_training_load.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,
@@ -109,7 +106,8 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_hr_zones_chart",
     {
       title: "Show heart-rate zones chart",
-      description: `${SHOWS} Minutes in each heart-rate zone (1-5) per week (Monday start) across all activities between two dates (${TIME_ZONE}); days_in_range says how much of a week at either end the range covers.`,
+      description:
+        `Call when the user wants to see how their training time splits across heart-rate zones. Shows an interactive chart of minutes in each heart-rate zone (1-5) per Monday-start week across all activities, and returns the plotted numbers; days_in_range says how much of a week at either end the range covers. ${CHART_RANGE}`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,

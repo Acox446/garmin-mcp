@@ -12,14 +12,15 @@ import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, type DateRange } from "./dates.js";
+import { restingHr } from "./metrics.js";
 
 const LOOKBACK_DAYS = 180;
 
-function lookback(asOf: string): DateRange {
+export function lookback(asOf: string): DateRange {
   return { start: addDays(asOf, -(LOOKBACK_DAYS - 1)), end: asOf };
 }
 
-async function historyStart(data: GarminData, asOf: string): Promise<string> {
+export async function historyStart(data: GarminData, asOf: string): Promise<string> {
   const days = await data.daily("daily_summary", lookback(asOf));
   return days.find((day) => day.includesWellnessData)?.calendarDate ?? asOf;
 }
@@ -27,6 +28,11 @@ async function historyStart(data: GarminData, asOf: string): Promise<string> {
 export async function trainingLoadReport(data: GarminData, asOf: string) {
   const [activities, start] = await Promise.all([data.activities(lookback(asOf)), historyStart(data, asOf)]);
   return trainingLoad({ asOf, historyStart: start, activities });
+}
+
+export function trainingLoadSummary(report: Awaited<ReturnType<typeof trainingLoadReport>>) {
+  const { last_14_days, method, ...summary } = report;
+  return summary;
 }
 
 export async function dailyLoadReport(data: GarminData, range: DateRange) {
@@ -48,11 +54,27 @@ export async function readinessReport(data: GarminData, asOf: string) {
   return readiness({ asOf, historyStart: load.history_start, hrv, sleep, days, load });
 }
 
+export function readinessSummary(report: Awaited<ReturnType<typeof readinessReport>>) {
+  const { method, ...summary } = report;
+  return summary;
+}
+
 const MAX_FILE_DOWNLOADS_PER_CALL = 12;
 const FILE_DOWNLOAD_CONCURRENCY = 4;
 
 function plural(count: number, one: string, many: string): string {
   return `${String(count)} ${count === 1 ? one : many}`;
+}
+
+export const UNREADABLE = "unreadable";
+
+export async function readableAnalysis(data: GarminData, id: number): Promise<RunAnalysis | null | typeof UNREADABLE> {
+  try {
+    return (await data.activityFile(id)).analysis;
+  } catch (error) {
+    console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
+    return UNREADABLE;
+  }
 }
 
 async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
@@ -68,12 +90,9 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   for (let index = 0; index < toDownload.length; index += FILE_DOWNLOAD_CONCURRENCY) {
     await Promise.all(
       toDownload.slice(index, index + FILE_DOWNLOAD_CONCURRENCY).map(async (id) => {
-        try {
-          analyses.set(id, (await data.activityFile(id)).analysis);
-        } catch (error) {
-          unreadable++;
-          console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
-        }
+        const analysis = await readableAnalysis(data, id);
+        if (analysis === UNREADABLE) unreadable++;
+        else analyses.set(id, analysis);
       }),
     );
   }
@@ -90,14 +109,15 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
 
 const RESTING_HR_DAYS = 30;
 
+export async function restingHrAverage(data: GarminData, asOf: string): Promise<number | null> {
+  const days = await data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf });
+  return mean(present(days.map(restingHr)));
+}
+
 async function heartRateReference(data: GarminData, asOf: string): Promise<HeartRateReference | null> {
-  const [zones, days] = await Promise.all([
-    data.heartRateZones(),
-    data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf }),
-  ]);
+  const [zones, restingHr] = await Promise.all([data.heartRateZones(), restingHrAverage(data, asOf)]);
   const maxHr = (zones.find((zone) => zone.sport === "RUNNING") ?? zones.find((zone) => zone.sport === "DEFAULT"))
     ?.maxHeartRateUsed;
-  const restingHr = mean(present(days.map((day) => day.heartRate?.restingValue)));
   return maxHr && restingHr !== null ? { maxHr, restingHr } : null;
 }
 
@@ -109,4 +129,15 @@ export async function runningReport(data: GarminData, goals: GoalStore, asOf: st
   const { analyses, notes } = await runAnalyses(data, activities.filter(isAnalysableRun));
   const report = runningPerformance({ asOf, activities, goals: goals.all(), analyses, heartRate });
   return { ...report, notes: [...report.notes, ...notes] };
+}
+
+const SUMMARY_TREND_RUNS = 5;
+
+export function runningSummary(report: Awaited<ReturnType<typeof runningReport>>) {
+  const { method, ...summary } = report;
+  return {
+    ...summary,
+    efficiency_trend: summary.efficiency_trend.slice(-SUMMARY_TREND_RUNS),
+    efficiency_trend_runs: summary.efficiency_trend.length,
+  };
 }

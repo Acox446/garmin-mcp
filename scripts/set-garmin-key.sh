@@ -25,3 +25,13 @@ if [[ "$(security find-generic-password -s "$service" -a "$account" -w)" != "$ke
   exit 1
 fi
 echo "Key accepted by Garmin and stored in Keychain ($service / $account)."
+
+while true; do
+  read -r "expiry?Expiry date shown on Garmin's key page, YYYY-MM-DD (Enter to skip): " || true
+  if [[ -z "$expiry" ]]; then
+    rm -f "${0:A:h:h}/data/garmin-key-expiry"
+    echo "No expiry date is recorded for this key; record it with scripts/set-garmin-key-expiry.sh YYYY-MM-DD."
+    break
+  fi
+  "${0:A:h}/set-garmin-key-expiry.sh" "$expiry" && break
+done
