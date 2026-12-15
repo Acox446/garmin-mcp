@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import { Decoder, Encoder, Profile, Stream, type FileIdMesg, type LapMesg, type RecordMesg, type SessionMesg } from "@garmin/fitsdk";
+import { Decoder, Encoder, Profile, Stream, type LapMesg, type SessionMesg } from "@garmin/fitsdk";
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { analyseRun, fitFromZip, parseLaps } from "../src/fit.js";
+import { runFile, steadyRun, type RecordSpec } from "./fit-files.js";
 
 const runFit = new Uint8Array(readFileSync(new URL("fixtures/run-14-laps.fit", import.meta.url)));
 
@@ -82,35 +83,6 @@ it("rejects a corrupted FIT file", () => {
   corrupted[200] = (corrupted[200] ?? 0) ^ 0xff;
   expect(() => parseLaps(corrupted)).toThrow(/integrity/);
 });
-
-type RecordSpec = { seconds: number; heartRate?: number; speed: number };
-
-function runFile(records: RecordSpec[], sport: NonNullable<LapMesg["sport"]> = "running"): Uint8Array {
-  const start = Date.parse("2026-12-06T11:33:10Z");
-  const encoder = new Encoder();
-  const fileId: FileIdMesg = { type: "activity", manufacturer: "garmin", timeCreated: new Date(start) };
-  encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
-  let distance = 0;
-  let previous: RecordSpec | undefined;
-  for (const spec of records) {
-    distance += previous === undefined ? 0 : previous.speed * (spec.seconds - previous.seconds);
-    previous = spec;
-    const record: RecordMesg = { timestamp: new Date(start + spec.seconds * 1000), enhancedSpeed: spec.speed, distance };
-    if (spec.heartRate !== undefined) record.heartRate = spec.heartRate;
-    encoder.onMesg(Profile.MesgNum["RECORD"] ?? 0, record);
-  }
-  const session: SessionMesg = { sport, timestamp: new Date(start) };
-  encoder.onMesg(Profile.MesgNum["SESSION"] ?? 0, session);
-  return encoder.close();
-}
-
-function steadyRun(minutes: number, firstHalfHr: number, secondHalfHr: number, everySeconds = 1): RecordSpec[] {
-  const total = minutes * 60;
-  return Array.from({ length: Math.floor(total / everySeconds) + 1 }, (_, index) => {
-    const seconds = index * everySeconds;
-    return { seconds, heartRate: seconds < total / 2 ? firstHalfHr : secondHalfHr, speed: 3 };
-  });
-}
 
 describe("analyseRun", () => {
   it("computes efficiency, decoupling and heart-rate drift between the two halves of a steady run", () => {

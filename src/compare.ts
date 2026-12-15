@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { compareActivities } from "./activity-comparison.js";
 import type { GarminData } from "./data.js";
 import { TIME_ZONE } from "./dates.js";
 import { previousPeriod, periodComparison, readPeriod } from "./periods.js";
@@ -53,5 +54,24 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     async ({ metric, detail, ...args }) => {
       return json(await trend(data, metric, toRange(args, TREND_DEFAULT_DAYS), detail));
     },
+  );
+
+  server.registerTool(
+    "compare_activities",
+    {
+      title: "Compare activities",
+      description:
+        "Call to compare 2 to 5 given activities side by side (Sunday's long run against the one two weeks ago). Returns, in the order given, each activity's list_activities fields plus, for running, walking and hiking, efficiency factor, decoupling %, heart-rate drift and pace variability % from its FIT file; then differences_from_first: each later activity minus the first for every number both have, with avg_pace_slower_s_per_km negative when faster.",
+      inputSchema: z.object({
+        ids: z
+          .array(z.number().int().positive())
+          .min(2)
+          .max(5)
+          .refine((ids) => new Set(ids).size === ids.length, "ids must not repeat an activity; list each activity once")
+          .describe("2 to 5 Garmin activity IDs from list_activities; differences are against the first"),
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ ids }) => json(await compareActivities(data, ids)),
   );
 }

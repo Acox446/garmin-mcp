@@ -1,4 +1,6 @@
+import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runFile, steadyRun } from "./fit-files.js";
 import { callError, callJson, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
@@ -13,13 +15,14 @@ type Account = {
   days?: Dated[];
   hrv?: Dated[];
   vo2max?: { generic: Dated; cycling?: Dated }[];
+  files?: Map<number, Uint8Array>;
 };
 
 function between(date: string, start: string | null, end: string | null): boolean {
   return start !== null && end !== null && date >= start && date <= end;
 }
 
-function stubAccount({ activities = [], sleep = [], days = [], hrv = [], vo2max = [] }: Account): string[] {
+function stubAccount({ activities = [], sleep = [], days = [], hrv = [], vo2max = [], files = new Map() }: Account): string[] {
   const requests: string[] = [];
   stubGarmin((url) => {
     requests.push(`${url.pathname}${url.search}`);
@@ -33,6 +36,16 @@ function stubAccount({ activities = [], sleep = [], days = [], hrv = [], vo2max 
       return Response.json({ data: days.filter((day) => between(day.calendarDate, start, end)) });
     }
     const [from = null, to = null] = url.pathname.split("/").slice(-2);
+    if (url.pathname.startsWith("/activity-service")) {
+      const found = activities.find((activity) => String(activity["activityId"]) === to);
+      if (found === undefined) return new Response("{}", { status: 404 });
+      const startTimeGMT = `${String(found["startTimeGMT"]).replace(" ", "T")}.0`;
+      return Response.json({ activityId: found["activityId"], activityTypeDTO: found["activityType"], summaryDTO: { startTimeGMT } });
+    }
+    if (url.pathname.startsWith("/download-service")) {
+      const fit = files.get(Number(to));
+      return fit === undefined ? new Response("{}", { status: 404 }) : new Response(zipSync({ "activity.fit": fit }));
+    }
     if (url.pathname.startsWith("/hrv-service")) {
       return Response.json({ hrvSummaries: hrv.filter((night) => between(night.calendarDate, from, to)) });
     }
@@ -310,5 +323,86 @@ describe("get_trend", () => {
       "/usersummary-service/v2/dailysummaries?startDate=2026-10-13&endDate=2026-11-09",
       "/usersummary-service/v2/dailysummaries?startDate=2026-11-10&endDate=2026-12-07",
     ]);
+  });
+});
+
+describe("compare_activities", () => {
+  const runs = [
+    activity(11, "2026-11-22", "running", {
+      duration: 3600,
+      distance: 10_000,
+      averageSpeed: 1000 / 300,
+      averageHR: 150,
+      maxHR: 170,
+      activityTrainingLoad: 120,
+    }),
+    activity(12, "2026-12-06", "running", {
+      duration: 3300,
+      distance: 10_000,
+      averageSpeed: 1000 / 285,
+      averageHR: 152,
+      activityTrainingLoad: 110.5,
+    }),
+    activity(13, "2026-12-03", "strength_training", {
+      duration: 2700,
+      averageHR: 100,
+      activityTrainingLoad: 30,
+      manualActivity: true,
+    }),
+  ];
+  const files = new Map([
+    [11, runFile(steadyRun(30, 150, 150))],
+    [12, runFile(steadyRun(30, 144, 144))],
+  ]);
+
+  it("lists the activities in the order given, with the file analysis for those that have one", async () => {
+    freezeMadridEvening();
+    stubAccount({ activities: runs, files });
+    const { activities } = (await callJson("compare_activities", { ids: [12, 11, 13] })) as { activities: Record<string, unknown>[] };
+    expect(activities.map((item) => item["id"])).toEqual([12, 11, 13]);
+    expect(activities[0]).toMatchObject({
+      date: "2026-12-06",
+      type: "running",
+      avg_pace: "4:45/km",
+      efficiency_factor: 1.25,
+      decoupling_pct: 0,
+      hr_drift_bpm: 0,
+      pace_variability_pct: 0,
+    });
+    expect(activities[2]).not.toHaveProperty("efficiency_factor");
+  });
+
+  it("gives each later activity minus the first for the numbers both have, with pace named so that negative is faster", async () => {
+    freezeMadridEvening();
+    stubAccount({ activities: runs, files });
+    expect((await callJson("compare_activities", { ids: [11, 12, 13] }))["differences_from_first"]).toEqual([
+      { id: 12, duration_s: -300, distance_km: 0, avg_pace_slower_s_per_km: -15, avg_hr: 2, training_load: -9.5, efficiency_factor: 0.05 },
+      { id: 13, duration_s: -900, avg_hr: -50, training_load: -90 },
+    ]);
+  });
+
+  it("refuses an activity listed twice", async () => {
+    stubAccount({ activities: runs, files });
+    expect(await callError("compare_activities", { ids: [11, 12, 11] })).toContain("ids must not repeat an activity");
+  });
+
+  it("passes on the data layer's error for an unknown activity", async () => {
+    freezeMadridEvening();
+    stubAccount({ activities: runs, files });
+    expect(await callError("compare_activities", { ids: [11, 99] })).toBe(
+      "Garmin has no activity 99 in this account. Use list_activities to find activity IDs.",
+    );
+  });
+
+  it("asks Garmin for each activity's day, detail and file once, and never downloads a manual activity", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({ activities: runs, files });
+    await callJson("compare_activities", { ids: [11, 12, 13] });
+    expect(requests.filter((request) => request.startsWith("/download-service"))).toEqual([
+      "/download-service/files/activity/11",
+      "/download-service/files/activity/12",
+    ]);
+    expect(requests).toHaveLength(8);
+    expect(new Set(requests).size).toBe(8);
   });
 });

@@ -51,9 +51,9 @@ function isFootActivity(activity: SummarizedActivity): boolean {
   return PACED_ACTIVITY.test(activity.activityType.typeKey);
 }
 
-function activityPace(activity: SummarizedActivity): string | null {
+export function activityPaceSeconds(activity: SummarizedActivity): number | null {
   if (!activity.distance || !isFootActivity(activity)) return null;
-  return formatPace(paceSecondsPerKm(activity.averageSpeed));
+  return paceSecondsPerKm(activity.averageSpeed);
 }
 
 function garminText(value: string | null | undefined): string | null {
@@ -144,7 +144,7 @@ export function activityListItem(activity: SummarizedActivity) {
     duration_s: mapPresent(activity.duration, (seconds) => round(seconds)),
     duration: formatDuration(activity.duration),
     distance_km: km(activity.distance),
-    avg_pace: activityPace(activity),
+    avg_pace: formatPace(activityPaceSeconds(activity)),
     avg_hr: activity.averageHR ?? null,
     max_hr: activity.maxHR ?? null,
     calories: activity.calories ?? null,
