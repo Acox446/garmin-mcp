@@ -19,6 +19,7 @@ This is a personal project that I run for myself, shared in case it is useful to
 
 - Add a test that fails without your change.
 - Keep one change per pull request, and explain why it is needed.
+- `main` is protected: a pull request merges once CI passes on a branch that is up to date with `main`.
 
 ## Code style
 
