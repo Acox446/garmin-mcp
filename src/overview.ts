@@ -166,6 +166,19 @@ function runningContext({ vdot, fitness, predictions, training_paces, best_effor
   };
 }
 
+function latestVo2max(records: MaxMet[]) {
+  const days = records.map(vo2maxView);
+  const running = days.findLast((day) => day.running_or_generic !== null);
+  const cycling = days.findLast((day) => day.cycling !== null);
+  if (running === undefined && cycling === undefined) return null;
+  return {
+    running_or_generic: running?.running_or_generic ?? null,
+    running_or_generic_date: running?.date ?? null,
+    cycling: cycling?.cycling ?? null,
+    cycling_date: cycling?.date ?? null,
+  };
+}
+
 function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, activities, goals }: AthleteData) {
   return {
     as_of: today,
@@ -175,7 +188,7 @@ function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, 
       hr_zones: zones.map(hrZonesView),
       resting_hr_30d_avg: mapPresent(restingHr, (average) => round(average, 1)),
     },
-    vo2max: mapPresent(vo2max.at(-1), vo2maxView),
+    vo2max: latestVo2max(vo2max),
     training_load: trainingLoadContext(load),
     running: runningContext(running),
     sport_mix_28d: sportMix(activities),
@@ -213,7 +226,7 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
     {
       title: "Get athlete context",
       description:
-        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest VO2 max; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
+        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest running and cycling VO2 max, each with its date; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
       annotations: READ_ONLY,
     },
     async () => json(athleteContextAnswer(await fetchAthleteContext(data, goals, localToday()))),

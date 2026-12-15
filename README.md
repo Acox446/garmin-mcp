@@ -83,7 +83,7 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | Tool | Returns |
 | --- | --- |
 | `get_today()` | Last night's sleep and HRV, today's daily summary, the readiness verdict with its flags and sleep debt, training load, yesterday's and today's activities, the next race goal, and a warning from 30 days before the Garmin key expires |
-| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest VO2 max, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
+| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
 
 ### Data
 

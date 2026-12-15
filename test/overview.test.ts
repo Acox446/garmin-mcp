@@ -359,7 +359,7 @@ describe("get_athlete_context", () => {
       as_of: TODAY,
       time_zone: "Europe/Madrid",
       data_since: { history_start: HISTORY_START, history_days: 98 },
-      vo2max: { date: "2026-12-05", running_or_generic: 54.3, cycling: null },
+      vo2max: { running_or_generic: 54.3, running_or_generic_date: "2026-12-05", cycling: null, cycling_date: null },
       race_goals: [{ name: "January half", days_to_go: 34 }],
     });
     expect(context["race_goals"]).toHaveLength(1);
@@ -437,6 +437,28 @@ describe("get_athlete_context", () => {
     });
     const context = await callJsonOn(await connect(), "get_athlete_context");
     expect(context["heart_rate"]).toHaveProperty("resting_hr_30d_avg", 51.5);
+  });
+
+  it("gives the latest running VO2 max when a cycling-only reading is newer", async () => {
+    freezeMadridEvening();
+    const day1 = addDays(TODAY, -6);
+    const day5 = addDays(TODAY, -2);
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/metrics-service")) {
+        return Response.json([
+          { generic: { calendarDate: day1, vo2MaxPreciseValue: 53.8 }, cycling: null },
+          { generic: null, cycling: { calendarDate: day5, vo2MaxPreciseValue: 58.1 } },
+        ]);
+      }
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      return Response.json([]);
+    });
+    expect((await callJsonOn(await connect(), "get_athlete_context"))["vo2max"]).toEqual({
+      running_or_generic: 53.8,
+      running_or_generic_date: day1,
+      cycling: 58.1,
+      cycling_date: day5,
+    });
   });
 
   it("answers for a brand-new account and says what history is missing", async () => {
