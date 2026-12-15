@@ -11,7 +11,7 @@ const SYNC_OVERDUE_HOURS = 36;
 const SYNC_LOGS = "logs/sync.log and logs/sync.err.log on the Mac mini";
 const RECORD_EXPIRY = "On the Mac mini, run scripts/set-garmin-key-expiry.sh YYYY-MM-DD with the date shown on Garmin's key page.";
 
-type KeyExpiry = { state: "recorded"; date: string } | { state: "missing" } | { state: "invalid" };
+export type KeyExpiry = { state: "recorded"; date: string } | { state: "missing" } | { state: "invalid" };
 
 type GarminCheck = { reachable: true } | { reachable: false; error: string };
 
@@ -25,7 +25,8 @@ export type StatusFacts = {
   keyExpiry: KeyExpiry;
 };
 
-function readKeyExpiry(path: string): KeyExpiry {
+export function readKeyExpiry(): KeyExpiry {
+  const path = garminKeyExpiryPath();
   if (!existsSync(path)) return { state: "missing" };
   const date = readFileSync(path, "utf8").trim();
   return isIsoDate(date) ? { state: "recorded", date } : { state: "invalid" };
@@ -50,12 +51,23 @@ async function statusFacts(data: GarminData): Promise<StatusFacts> {
     newestData: data.newestDates(),
     dataSince: data.earliestWatchDate(),
     lastSync: data.lastSyncRun(),
-    keyExpiry: readKeyExpiry(garminKeyExpiryPath()),
+    keyExpiry: readKeyExpiry(),
   };
 }
 
 function daysLeft(today: string, expiresOn: string): number {
   return dayCount({ start: today, end: expiresOn }) - 1;
+}
+
+export function keyExpiryWarnings(expiresOn: string, today: string): string[] {
+  const days = daysLeft(today, expiresOn);
+  const rotate = "Create a new key on Garmin's key page and store it with scripts/set-garmin-key.sh on the Mac mini";
+  if (days < 0) return [`The Garmin API key passed its recorded expiry date, ${expiresOn}. ${rotate}.`];
+  if (days === 0) return [`The Garmin API key expires today, ${expiresOn}. ${rotate} now.`];
+  if (days <= KEY_WARNING_DAYS) {
+    return [`The Garmin API key expires on ${expiresOn} (days left: ${String(days)}). ${rotate} before then.`];
+  }
+  return [];
 }
 
 function keyNotes(expiry: KeyExpiry, today: string): string[] {
@@ -64,16 +76,8 @@ function keyNotes(expiry: KeyExpiry, today: string): string[] {
       return [`No Garmin API key expiry date is recorded, so this server cannot warn before the key expires. ${RECORD_EXPIRY}`];
     case "invalid":
       return [`data/garmin-key-expiry does not hold a YYYY-MM-DD date, so the key's expiry is unknown. ${RECORD_EXPIRY}`];
-    case "recorded": {
-      const days = daysLeft(today, expiry.date);
-      const rotate = "Create a new key on Garmin's key page and store it with scripts/set-garmin-key.sh on the Mac mini";
-      if (days < 0) return [`The Garmin API key passed its recorded expiry date, ${expiry.date}. ${rotate}.`];
-      if (days === 0) return [`The Garmin API key expires today, ${expiry.date}. ${rotate} now.`];
-      if (days <= KEY_WARNING_DAYS) {
-        return [`The Garmin API key expires on ${expiry.date} (days left: ${String(days)}). ${rotate} before then.`];
-      }
-      return [];
-    }
+    case "recorded":
+      return keyExpiryWarnings(expiry.date, today);
   }
 }
 

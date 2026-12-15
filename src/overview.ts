@@ -12,6 +12,7 @@ import type {
 } from "./garmin/schemas.js";
 import { raceGoalView, type GoalStore, type RaceGoal } from "./goals.js";
 import { readinessReport, restingHrAverage, runningReport, trainingLoadReport } from "./insights.js";
+import { keyExpiryWarnings, readKeyExpiry, type KeyExpiry } from "./status.js";
 import { json, READ_ONLY } from "./tools.js";
 import { mapPresent, round } from "./units.js";
 import {
@@ -38,6 +39,7 @@ type TodayData = {
   load: TrainingLoadReport;
   activities: SummarizedActivity[];
   goals: RaceGoal[];
+  keyExpiry: KeyExpiry;
 };
 
 function upcomingRaceGoals(goals: RaceGoal[], today: string) {
@@ -75,7 +77,7 @@ function loadToday({
   return { fitness_ctl, fatigue_atl, form_tsb, ramp_7d, acute_chronic_ratio, load_spike, load_7d };
 }
 
-function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals }: TodayData) {
+function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals, keyExpiry }: TodayData) {
   return {
     date: today,
     watch_data_through: watchDataThrough,
@@ -86,7 +88,11 @@ function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, 
     load: loadToday(load),
     recent_activities: activities.map(activityListItem),
     next_race: upcomingRaceGoals(goals, today)[0] ?? null,
-    notes: uniqueNotes(readiness.notes, load.notes),
+    notes: uniqueNotes(
+      keyExpiry.state === "recorded" ? keyExpiryWarnings(keyExpiry.date, today) : [],
+      readiness.notes,
+      load.notes,
+    ),
   };
 }
 
@@ -101,7 +107,7 @@ async function fetchToday(data: GarminData, goals: GoalStore, today: string): Pr
     data.daily("daily_summary", todayOnly),
     data.activities({ start: addDays(today, -1), end: today }),
   ]);
-  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals: goals.all() };
+  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals: goals.all(), keyExpiry: readKeyExpiry() };
 }
 
 const VO2MAX_DAYS = 90;

@@ -1,12 +1,23 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { zipSync } from "fflate";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, eachDate } from "../src/dates.js";
 import { dailySummaryBriefView, sleepBriefView } from "../src/views.js";
 import { runFile, steadyRun } from "./fit-files.js";
 import { callJsonOn, connect, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
+let dataDir: string;
+
+beforeEach(() => {
+  dataDir = mkdtempSync(join(tmpdir(), "garmin-mcp-overview-"));
+  vi.stubEnv("GARMIN_MCP_DATA_DIR", dataDir);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -264,6 +275,28 @@ describe("get_today", () => {
       target_pace: "4:42/km",
       days_to_go: 34,
     });
+  });
+
+  it("warns from 30 days before the Garmin key's recorded expiry date, in the words of server_status", async () => {
+    freezeMadridEvening();
+    stubAccount([], []);
+    writeFileSync(join(dataDir, "garmin-key-expiry"), "2027-01-06\n");
+    const client = await connect();
+    const [warning] = (await callJsonOn(client, "get_today"))["notes"] as string[];
+    expect(warning).toMatch(/^The Garmin API key expires on 2027-01-06 \(days left: 30\)\. .*set-garmin-key\.sh/);
+    expect((await callJsonOn(client, "server_status"))["notes"]).toContain(warning);
+  });
+
+  it.each([
+    ["31 days away", "2027-01-07\n"],
+    ["not recorded", null],
+    ["not a calendar date", "2027-02-30\n"],
+  ])("says nothing about the Garmin key when its expiry date is %s", async (_, recorded) => {
+    freezeMadridEvening();
+    stubAccount([], []);
+    if (recorded !== null) writeFileSync(join(dataDir, "garmin-key-expiry"), recorded);
+    const notes = (await callJsonOn(await connect(), "get_today"))["notes"] as string[];
+    expect(notes.join(" ")).not.toContain("Garmin API key");
   });
 
   it("asks Garmin once each for activities, daily summaries, HRV and sleep when the history is cached", async () => {
