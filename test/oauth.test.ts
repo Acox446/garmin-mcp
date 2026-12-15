@@ -9,6 +9,7 @@ import { GarminData } from "../src/data.js";
 import { openDatabase } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
+import { SERVER_INSTRUCTIONS } from "../src/register.js";
 import { Store } from "../src/store.js";
 
 const PUBLIC_URL = new URL("https://garmin.example.test");
@@ -382,6 +383,7 @@ describe("MCP protocol versions", () => {
   it("serves clients on the 2026-07-28 protocol, as claude.ai now connects", async () => {
     const client = await connectMcp({ pin: "2026-07-28" });
     expect(client.getNegotiatedProtocolVersion()).toBe("2026-07-28");
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
     expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });
@@ -389,6 +391,7 @@ describe("MCP protocol versions", () => {
   it("still serves clients that start with initialize", async () => {
     const client = await connectMcp("legacy");
     expect(client.getNegotiatedProtocolVersion()).toBe("2025-11-25");
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
     expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("list_activities");
     await client.close();
   });

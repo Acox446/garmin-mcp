@@ -585,3 +585,18 @@ describe("chart tools", () => {
     );
   });
 });
+
+describe("server instructions", () => {
+  it("reach the client, name the time zone and mention only tools the server registers", async () => {
+    const client = await connect();
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("YYYY-MM-DD in Europe/Madrid");
+    const names = new Set((await client.listTools()).tools.map((tool) => tool.name));
+    const mentioned = instructions.match(/\b[a-z0-9]+(?:_(?:[a-z0-9]+|\*))+/g) ?? [];
+    expect(mentioned.length).toBeGreaterThan(5);
+    for (const name of mentioned) {
+      const pattern = new RegExp(`^${name.replaceAll("*", "[a-z0-9_]+")}$`);
+      expect([...names].some((registered) => pattern.test(registered)), name).toBe(true);
+    }
+  });
+});

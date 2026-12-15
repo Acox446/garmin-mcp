@@ -12,7 +12,7 @@ import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import type { GoalStore } from "./goals.js";
-import { registerAllTools } from "./register.js";
+import { registerAllTools, SERVER_INSTRUCTIONS } from "./register.js";
 
 export const MCP_PATH = "/mcp";
 export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
@@ -69,7 +69,7 @@ function logMcpError(error: Error): void {
 function mcpHandler(data: GarminData, goals: GoalStore, chartsHtml: string) {
   const handler = createMcpHandler(
     () => {
-      const server = new McpServer({ name: "garmin", version: "0.1.0" });
+      const server = new McpServer({ name: "garmin", version: "0.1.0" }, { instructions: SERVER_INSTRUCTIONS });
       registerAllTools(server, { data, goals, chartsHtml });
       return server;
     },
