@@ -34,6 +34,12 @@ function isFinal(date: string, fetchedAt: number | null | undefined): boolean {
   return (fetchedAt ?? 0) >= localMidnight(addDays(date, 1 + FINALITY_LAG_DAYS));
 }
 
+const REUSE_FETCH_MS = 60_000;
+
+function isFreshFetch(fetchedAt: number | undefined, now: number): boolean {
+  return fetchedAt !== undefined && fetchedAt <= now && now - fetchedAt < REUSE_FETCH_MS;
+}
+
 type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
 
 export class Store {
@@ -151,9 +157,10 @@ export class Store {
         .all(kind, range.start, range.end)
         .map((row) => [row.date, row.fetched_at]),
     );
+    const now = Date.now();
     const stale: DateRange[] = [];
     for (const date of eachDate(range)) {
-      if (isFinal(date, fetchedAt.get(date))) continue;
+      if (isFinal(date, fetchedAt.get(date)) || isFreshFetch(fetchedAt.get(date), now)) continue;
       const last = stale.at(-1);
       if (last !== undefined && addDays(last.end, 1) === date) last.end = date;
       else stale.push({ start: date, end: date });

@@ -176,7 +176,7 @@ describe("data freshness", () => {
 });
 
 describe("get_activity on a recent activity", () => {
-  it("picks up a type changed in Garmin Connect after the first call", async () => {
+  it("picks up a type changed in Garmin Connect a minute after the first call", async () => {
     freezeMadridEvening();
     let typeKey = "other";
     stubGarmin((url) => {
@@ -198,6 +198,7 @@ describe("get_activity on a recent activity", () => {
     };
     expect(await typeOf()).toBe("other");
     typeKey = "paddelball";
+    vi.setSystemTime(Date.now() + 61_000);
     expect(await typeOf()).toBe("paddelball");
   });
 });
