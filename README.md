@@ -182,7 +182,7 @@ curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 
 ```
 
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
-- **After a reboot:** LaunchAgents start only when you log in, so enable automatic login or log in after a restart.
+- **After a reboot:** LaunchAgents start only when you log in, so the server, the tunnel and the sync stay down until you do. Enable automatic login if you can; with FileVault on, macOS does not allow it, and you have to log in at the Mac after every restart.
 - **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files.
 
 ## Development
