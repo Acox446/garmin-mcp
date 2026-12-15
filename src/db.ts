@@ -96,6 +96,10 @@ const MIGRATIONS = [
   `
   UPDATE activities SET analysis = NULL, file_parsed_at = NULL WHERE analysis <> 'null';
   `,
+  `
+  UPDATE oauth_clients SET data = json_set(data, '$.client_secret_expires_at', 0)
+  WHERE json_extract(data, '$.client_secret_expires_at') > 0;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

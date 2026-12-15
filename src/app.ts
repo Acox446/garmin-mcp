@@ -148,6 +148,7 @@ export function createApp(
       issuerUrl: provider.issuerUrl,
       resourceServerUrl: mcpUrl,
       resourceName: "Garmin (personal)",
+      clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
     }),
   );
   app.post(CONSENT_PATH, express.urlencoded({ extended: false }), (req, res, next) => {
