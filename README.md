@@ -63,7 +63,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                                        nightly sync (launchd, 04:30)
 ```
 
-**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are always live. A day fetched less than a minute ago is reused, so tools called together ask Garmin once; heart-rate zones are reused for a minute as well. Range tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
+**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are fetched again when read. A day fetched less than a minute ago is reused, and a call that needs a kind of data already being fetched waits for that fetch and reuses it, so tools called together or within a minute ask Garmin once per kind of data for the days they share. Heart-rate zones are reused for a minute as well; `server_status` always asks Garmin live. Data tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
 
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
@@ -74,7 +74,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. The server also sends Claude short instructions on which tool to start with and when to prefer the comparison tools.
 
-Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
+Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
 
 `get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the three analysis tools, a `method` text that states every formula.
 
@@ -124,13 +124,13 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 
 ### Charts
 
-These tools take a range of up to 92 days ending no later than today, return the plotted numbers as JSON, and also render an interactive chart in Claude clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps); other clients get the numbers only. They share one view, `ui://garmin/charts.html`, a single self-contained HTML file built from `ui/`. It loads nothing from the network and takes its background, text colours and fonts from the host theme.
+These tools take a range of up to 92 days ending no later than today, by default the last 7 days like the other range tools, return the plotted numbers as JSON, and also render an interactive chart in Claude clients that support [MCP Apps](https://github.com/modelcontextprotocol/ext-apps); other clients get the numbers only. They share one view, `ui://garmin/charts.html`, a single self-contained HTML file built from `ui/`. It loads nothing from the network and takes its background, text colours and fonts from the host theme.
 
 | Tool | Chart |
 | --- | --- |
-| `show_hrv_chart(start_date, end_date)` | Nightly HRV dots, the 7-night mean, and Garmin's balanced range |
-| `show_training_load_chart(start_date, end_date)` | Daily load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below |
-| `show_hr_zones_chart(start_date, end_date)` | Minutes in each HR zone per Monday-to-Sunday week, across all activities |
+| `show_hrv_chart(start_date?, end_date?)` | Nightly HRV dots, the 7-night mean, and Garmin's balanced range |
+| `show_training_load_chart(start_date?, end_date?)` | Daily load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below |
+| `show_hr_zones_chart(start_date?, end_date?)` | Minutes in each HR zone per Monday-to-Sunday week, across all activities |
 
 ### Status
 
@@ -230,7 +230,7 @@ curl http://127.0.0.1:<PORT>/healthz                                   # local h
 curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 401 + WWW-Authenticate
 ```
 
-- **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past or not recorded. The sync records its latest run (start, finish, unreadable files, error) in the database.
+- **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, unreadable files, error) in the database.
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
 - **After a reboot:** LaunchAgents start only when you log in, so enable automatic login or log in after a restart.
 - **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files.
@@ -275,7 +275,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 - **macOS only** as written: it relies on the Keychain and launchd. The code itself is plain Node, so a Linux port mostly means swapping the secret store and the service manager.
 - **One user:** one Garmin account and one allowed GitHub account per deployment.
 - **Garmin's own race predictor, training readiness and training status** are not in the Personal API, so the server computes its own estimates. They will not match the watch exactly.
-- **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle. Comparisons and trends give a change only when both periods have data, and a trend's slope needs at least 5 days with a value.
+- **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle. Comparisons and trends give a change only when both periods have data, and a trend's slope needs at least 5 days with a value. They leave out the days before the first day with any data, a day of watch data or an activity, whichever comes first, and say so in a note.
 - **Today is not over.** Comparisons and trends count today's training as partial and leave today out of step, stress and Body Battery averages.
 - **The key's expiry date is typed in by hand.** Garmin does not report it, so the warnings are only as good as the date recorded.
 - **The OAuth server is deprecated upstream.** It is built on `@modelcontextprotocol/server-legacy`, which is frozen, and has to be replaced before MCP SDK v3.
