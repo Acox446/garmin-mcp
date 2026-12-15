@@ -1,7 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
 import type { GarminData } from "./data.js";
+import { TIME_ZONE } from "./dates.js";
 import { previousPeriod, periodComparison, readPeriod } from "./periods.js";
-import { dateRange, isoDate, json, READ_ONLY, toRange } from "./tools.js";
+import { dateRange, detailLevel, isoDate, json, READ_ONLY, toRange } from "./tools.js";
+import { trend, trendMetric } from "./trend.js";
+
+const TREND_DEFAULT_DAYS = 28;
 
 export function registerCompareTools(server: McpServer, data: GarminData): void {
   server.registerTool(
@@ -24,6 +29,29 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
       const previous = previousPeriod(current, previous_start_date);
       const [now, before] = await Promise.all([readPeriod(data, current), readPeriod(data, previous)]);
       return json(periodComparison(current, previous, now, before));
+    },
+  );
+
+  server.registerTool(
+    "get_trend",
+    {
+      title: "Get trend",
+      description:
+        'Call to see whether one metric is rising, falling or flat (is my resting HR trending down? am I running more?). Returns its mean, min and max with dates, latest value, slope per week (least squares; null under 5 values), total for training_load and running_km, and the mean of the same-length period before with change and change_pct. training_load and running_km count every day, 0 on rest days; other metrics only days with a value. detail "full" adds every daily value. Defaults to the last 28 days.',
+      inputSchema: z.object({
+        metric: trendMetric.describe(
+          "resting_hr (bpm), hrv (nightly average, ms), sleep_hours, sleep_score, stress (daily average), steps, body_battery_max, vo2max (running/generic), training_load (daily sum of Garmin training load), running_km (daily running distance)",
+        ),
+        start_date: isoDate
+          .optional()
+          .describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to ${String(TREND_DEFAULT_DAYS - 1)} days before end_date`),
+        end_date: dateRange.shape.end_date,
+        detail: detailLevel,
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ metric, detail, ...args }) => {
+      return json(await trend(data, metric, toRange(args, TREND_DEFAULT_DAYS), detail));
     },
   );
 }

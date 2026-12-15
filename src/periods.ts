@@ -15,11 +15,14 @@ type PeriodReadings = {
   hrv: HrvSummary[];
 };
 
+export function periodBefore({ start, end }: DateRange): DateRange {
+  return { start: addDays(start, -dayCount({ start, end })), end: addDays(start, -1) };
+}
+
 export function previousPeriod(current: DateRange, previousStart: string | undefined): DateRange {
-  const days = dayCount(current);
-  const before = { start: addDays(current.start, -days), end: addDays(current.start, -1) };
+  const before = periodBefore(current);
   if (previousStart === undefined) return before;
-  const previous = { start: previousStart, end: addDays(previousStart, days - 1) };
+  const previous = { start: previousStart, end: addDays(previousStart, dayCount(current) - 1) };
   if (previous.start <= current.end && previous.end >= current.start) {
     const overlapStart = previous.start > current.start ? previous.start : current.start;
     const overlapEnd = previous.end < current.end ? previous.end : current.end;

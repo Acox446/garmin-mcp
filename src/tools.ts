@@ -36,7 +36,7 @@ export const dateRange = z.object({
     .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date; defaults to today`),
 });
 
-const detailLevel = z
+export const detailLevel = z
   .enum(["summary", "full"])
   .default("summary")
   .describe('"summary" (default) for the main numbers, or "full" for every field the tool description lists');
@@ -62,9 +62,9 @@ export function json(value: unknown): CallToolResult {
 const MAX_RANGE_DAYS = 92;
 const DEFAULT_RANGE_DAYS = 7;
 
-export function toRange({ start_date, end_date }: z.infer<typeof dateRange>): DateRange {
+export function toRange({ start_date, end_date }: z.infer<typeof dateRange>, defaultDays = DEFAULT_RANGE_DAYS): DateRange {
   const end = end_date ?? localToday();
-  const range = { start: start_date ?? addDays(end, -(DEFAULT_RANGE_DAYS - 1)), end };
+  const range = { start: start_date ?? addDays(end, -(defaultDays - 1)), end };
   const endUsed = end_date === undefined ? `end_date ${end} (today, as end_date was not given)` : `end_date ${end}`;
   if (range.start > end) {
     throw new Error(

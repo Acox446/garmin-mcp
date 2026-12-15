@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { callError, callJson, freezeMadridEvening, stubGarmin, TODAY } from "./support.js";
+import { callError, callJson, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -12,13 +12,14 @@ type Account = {
   sleep?: Dated[];
   days?: Dated[];
   hrv?: Dated[];
+  vo2max?: { generic: Dated; cycling?: Dated }[];
 };
 
 function between(date: string, start: string | null, end: string | null): boolean {
   return start !== null && end !== null && date >= start && date <= end;
 }
 
-function stubAccount({ activities = [], sleep = [], days = [], hrv = [] }: Account): string[] {
+function stubAccount({ activities = [], sleep = [], days = [], hrv = [], vo2max = [] }: Account): string[] {
   const requests: string[] = [];
   stubGarmin((url) => {
     requests.push(`${url.pathname}${url.search}`);
@@ -31,9 +32,12 @@ function stubAccount({ activities = [], sleep = [], days = [], hrv = [] }: Accou
     if (url.pathname.startsWith("/usersummary-service")) {
       return Response.json({ data: days.filter((day) => between(day.calendarDate, start, end)) });
     }
+    const [from = null, to = null] = url.pathname.split("/").slice(-2);
     if (url.pathname.startsWith("/hrv-service")) {
-      const [from = null, to = null] = url.pathname.split("/").slice(-2);
       return Response.json({ hrvSummaries: hrv.filter((night) => between(night.calendarDate, from, to)) });
+    }
+    if (url.pathname.startsWith("/metrics-service")) {
+      return Response.json(vo2max.filter((record) => between(record.generic.calendarDate, from, to)));
     }
     return Response.json([]);
   });
@@ -185,5 +189,126 @@ describe("compare_periods", () => {
     await callJson("compare_periods", {});
     expect(requests).toHaveLength(8);
     expect(new Set(requests).size).toBe(8);
+  });
+});
+
+describe("get_trend", () => {
+  const restingDays = [
+    { calendarDate: "2026-10-20", heartRate: { restingValue: 55 } },
+    { calendarDate: "2026-11-02", heartRate: { restingValue: 57 } },
+    { calendarDate: "2026-11-27", heartRate: { restingValue: 54 } },
+    { calendarDate: "2026-11-28" },
+    { calendarDate: "2026-11-29", heartRate: { restingValue: 53 } },
+    { calendarDate: "2026-12-01", heartRate: { restingValue: 52 } },
+    { calendarDate: "2026-12-03", heartRate: { restingValue: 51 } },
+    { calendarDate: "2026-12-05", heartRate: { restingValue: 50 } },
+  ];
+
+  it("summarises the last 28 days of a measured metric against the 28 days before, counting only days with a value", async () => {
+    freezeMadridEvening();
+    stubAccount({ days: restingDays });
+    expect(await callJson("get_trend", { metric: "resting_hr" })).toEqual({
+      metric: "resting_hr",
+      unit: "bpm",
+      range: { start: "2026-11-10", end: TODAY },
+      days_with_data: 5,
+      mean: 52,
+      min: { value: 50, date: "2026-12-05" },
+      max: { value: 54, date: "2026-11-27" },
+      latest: { value: 50, date: "2026-12-05" },
+      slope_per_week: -3.5,
+      previous: { range: { start: "2026-10-13", end: "2026-11-09" }, days_with_data: 2, mean: 56 },
+      change: -4,
+      change_pct: -7.1,
+      notes: [],
+    });
+  });
+
+  it("leaves today's unfinished steps out of every number but keeps today's resting heart rate", async () => {
+    freezeMadridEvening();
+    const day = (calendarDate: string, value: number) => ({ calendarDate, heartRate: { restingValue: 50 }, movement: { steps: { value } } });
+    stubAccount({ days: [day("2026-12-05", 10_000), day(YESTERDAY, 12_001), day(TODAY, 250)] });
+    expect(await callJson("get_trend", { metric: "steps", start_date: "2026-12-05", detail: "full" })).toMatchObject({
+      days_with_data: 2,
+      mean: 11_001,
+      min: { value: 10_000, date: "2026-12-05" },
+      latest: { value: 12_001, date: YESTERDAY },
+      notes: ["Today is not over, so today's steps value is left out.", "slope_per_week needs at least 5 days with a value; there are 2."],
+      values: [
+        { date: "2026-12-05", value: 10_000 },
+        { date: YESTERDAY, value: 12_001 },
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "resting_hr", start_date: "2026-12-05" })).toMatchObject({
+      days_with_data: 3,
+      latest: { value: 50, date: TODAY },
+      notes: ["slope_per_week needs at least 5 days with a value; there are 3."],
+    });
+  });
+
+  it("counts every day up to today for a daily total, 0 on rest days, and lists the values on request", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      activities: [
+        activity(1, "2026-12-02", "running", { activityTrainingLoad: 100 }),
+        activity(2, "2026-12-02", "cycling", { activityTrainingLoad: 50 }),
+        activity(3, TODAY, "running", { activityTrainingLoad: 30 }),
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "training_load", start_date: "2026-12-01", end_date: "2026-12-10", detail: "full" })).toEqual({
+      metric: "training_load",
+      unit: "Garmin training load",
+      range: { start: "2026-12-01", end: "2026-12-10" },
+      days_with_data: 7,
+      mean: 25.7,
+      total: 180,
+      min: { value: 0, date: "2026-12-01" },
+      max: { value: 150, date: "2026-12-02" },
+      latest: { value: 30, date: TODAY },
+      slope_per_week: -52.5,
+      previous: { range: { start: "2026-11-21", end: "2026-11-30" }, days_with_data: 10, mean: 0 },
+      change: 25.7,
+      change_pct: null,
+      notes: ["Today is not over, so today's training_load is partial."],
+      values: [0, 150, 0, 0, 0, 0, 30].map((value, index) => ({ date: `2026-12-0${String(index + 1)}`, value })),
+    });
+  });
+
+  it("counts only runs in running_km", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      activities: [
+        activity(1, "2026-12-02", "trail_running", { distance: 12_340 }),
+        activity(2, "2026-12-03", "cycling", { distance: 40_000 }),
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "running_km", start_date: "2026-12-01" })).toMatchObject({ total: 12.34 });
+  });
+
+  it("reads the running/generic VO2 max, and gives no slope with fewer than 5 values", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      vo2max: [
+        { generic: { calendarDate: "2026-11-20", vo2MaxPreciseValue: 52.4 }, cycling: { calendarDate: "2026-11-20", vo2MaxValue: 60 } },
+        { generic: { calendarDate: "2026-12-02", vo2MaxValue: 53 } },
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "vo2max" })).toMatchObject({
+      days_with_data: 2,
+      mean: 52.7,
+      latest: { value: 53, date: "2026-12-02" },
+      slope_per_week: null,
+      notes: ["slope_per_week needs at least 5 days with a value; there are 2."],
+    });
+  });
+
+  it("asks Garmin once per 28-day chunk of the range and the period before", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({ days: restingDays });
+    await callJson("get_trend", { metric: "resting_hr" });
+    expect(requests).toEqual([
+      "/usersummary-service/v2/dailysummaries?startDate=2026-10-13&endDate=2026-11-09",
+      "/usersummary-service/v2/dailysummaries?startDate=2026-11-10&endDate=2026-12-07",
+    ]);
   });
 });
