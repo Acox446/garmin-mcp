@@ -202,7 +202,7 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
     {
       title: "Get today",
       description:
-        'Call this first when the user asks how they are today or whether to train hard today. Returns last night\'s sleep and HRV (with its 7-night mean and Garmin baseline), today\'s daily summary, the readiness verdict with its flags, illness watch and 7-day sleep debt, training load (fitness, fatigue, form, ramp, acute:chronic ratio), activities from yesterday and today, and the next race goal; a part is null until the watch has synced it. For more: get_readiness for baselines, get_sleep with detail "full" for sleep factors, get_activity for one session.',
+        "Call first when the user asks how they are today or whether to train hard today. Returns watch_data_through; last night's sleep and HRV (7-night mean, Garmin baseline); today's daily summary; the readiness verdict with flags, illness watch and 7-day sleep debt; training load (fitness, fatigue, form, ramp, acute:chronic ratio, load spike, 7-day load); yesterday's and today's activities; the next race goal; notes, including a warning from 30 days before the Garmin key expires. A part is null until the watch has synced it. For more on one part: get_readiness, get_sleep, get_activity.",
       annotations: READ_ONLY,
     },
     async () => json(todayAnswer(await fetchToday(data, goals, localToday()))),
@@ -213,7 +213,7 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
     {
       title: "Get athlete context",
       description:
-        "Call this once at the start of a training conversation, before planning or judging sessions. Returns heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured resting HR in the zones is often out of date), the latest VO2 max, fitness, fatigue, form and 7/28-day load, running VDOT with race predictions, training paces and best efforts, the last 28 days' mix of sports, and upcoming race goals. For more: get_running_performance, get_training_load, get_hr_zones.",
+        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest VO2 max; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
       annotations: READ_ONLY,
     },
     async () => json(athleteContextAnswer(await fetchAthleteContext(data, goals, localToday()))),

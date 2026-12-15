@@ -146,7 +146,7 @@ export function registerStatusTools(server: McpServer, data: GarminData): void {
     {
       title: "Server status",
       description:
-        "Call this when data looks missing or stale, when another tool fails, or when the user asks whether the server is working. Asks Garmin once, live, and returns: whether Garmin answered (or its error), how far today's watch upload reaches, the newest cached date per data type and the earliest, what the last nightly sync recorded, the Garmin API key's recorded expiry date and days left, and notes saying what is wrong and what to do.",
+        "Call when data looks missing or stale, when another tool fails, or when the user asks whether the server works. Asks Garmin once, live, and returns whether Garmin answered (or its error), watch_data_through, the newest cached date per data type and the earliest, the last nightly sync run, the Garmin key's recorded expiry date and days left, and notes saying what is wrong and what to do.",
       annotations: READ_ONLY,
     },
     async () => json(statusReport(await statusFacts(data))),

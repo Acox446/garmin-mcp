@@ -15,7 +15,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Compare periods",
       description:
-        "Call to judge whether a stretch of days was better or worse than the one before (this week vs last week, a training block vs the previous one). Returns training totals (sessions, hours, load, runs, running km, low/moderate/high intensity minutes), daily averages (sleep hours and score, resting HR, HRV, stress, steps, Body Battery max) and per-sport sessions, hours and load, each with current and previous values, change and change_pct. Defaults to the last 7 days against the 7 days before.",
+        "Call when the user asks whether a stretch of days was better or worse than the one before (this week against last week, this block against the last). Returns both periods; training totals (sessions, hours, load, runs, running km, low, moderate and high intensity minutes) and daily averages (sleep hours and score, resting HR, HRV, stress, steps, Body Battery max), each as current, previous, change and change_pct; per sport, sessions, hours and load; notes. Defaults to the last 7 days against the 7 before; at most 92 days.",
       inputSchema: dateRange.extend({
         previous_start_date: isoDate
           .optional()
@@ -38,7 +38,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Get trend",
       description:
-        'Call to see whether one metric is rising, falling or flat (is my resting HR trending down? am I running more?). Returns its mean, min and max with dates, latest value, slope per week (least squares; null under 5 values), total for training_load and running_km, and the mean of the same-length period before with change and change_pct. training_load and running_km count every day, 0 on rest days; other metrics only days with a value. detail "full" adds every daily value. Defaults to the last 28 days.',
+        'Call when the user asks whether one metric is rising, falling or flat (is my resting HR coming down? am I running more?). Returns its mean, min and max with dates, latest value, slope_per_week (null under 5 values), total for training_load and running_km, the mean of the period before with change and change_pct, and notes. training_load and running_km count rest days as 0; other metrics use only days with a value. detail "full" adds every daily value. Defaults to the last 28 days; at most 92.',
       inputSchema: z.object({
         metric: trendMetric.describe(
           "resting_hr (bpm), hrv (nightly average, ms), sleep_hours, sleep_score, stress (daily average), steps, body_battery_max, vo2max (running/generic), training_load (daily sum of Garmin training load), running_km (daily running distance)",
@@ -61,7 +61,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Compare activities",
       description:
-        "Call to compare 2 to 5 given activities side by side (Sunday's long run against the one two weeks ago). Returns, in the order given, each activity's list_activities fields plus, for running, walking and hiking, efficiency factor, decoupling %, heart-rate drift and pace variability % from its FIT file; then differences_from_first: each later activity minus the first for every number both have, with avg_pace_slower_s_per_km negative when faster.",
+        "Call when the user wants 2 to 5 given workouts side by side (Sunday's long run against the one two weeks ago). Returns each activity's list_activities fields in the order given, plus efficiency factor, decoupling %, heart-rate drift and pace variability % for running, walking and hiking; then differences_from_first, each later activity minus the first for every number both have, where a negative avg_pace_slower_s_per_km is faster. To find comparable runs first, use find_similar_activities.",
       inputSchema: z.object({
         ids: z
           .array(z.number().int().positive())
@@ -80,7 +80,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Find similar activities",
       description:
-        "Call to set one activity against comparable ones (was that my fastest 10k-ish run?). Similar means the same type and a distance within ±20%, or a duration within ±20% when the activity covers under 500 m. Returns the reference activity, the criteria used, matches_total, up to 20 matches newest first with id, date, duration, distance, pace, average HR and training load (plus efficiency factor when the file is already analysed), and for paced sports pace_rank (1 = fastest) among the reference and all matches. Defaults to the last 180 days.",
+        "Call when the user asks how one workout compares with others like it (was that my fastest 10k-ish run?). Similar means the same type and a distance within 20%, or, under 500 m, a duration within 20%. Returns the reference activity, the criteria, matches_total, up to 20 matches newest first (date, duration, distance, pace, average HR, training load, and efficiency factor once analysed) and, for running, walking and hiking, pace_rank (1 = fastest) among the reference and all matches. Searches the last 180 days by default (days: 14 to 365).",
       inputSchema: z.object({
         id: z.number().int().positive().describe("Garmin activity ID from list_activities"),
         days: z.number().int().min(14).max(365).default(180).describe("How many days back from today to search, 14 to 365; defaults to 180"),
