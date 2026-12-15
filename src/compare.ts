@@ -41,7 +41,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Get trend",
       description:
-        'Call when the user asks whether one metric is rising, falling or flat (is my resting HR coming down? am I running more?). Returns its mean, min and max with dates, latest value, slope_per_week (null under 5 values), total for training_load and running_km, the mean of the period before with change and change_pct, and notes. training_load and running_km count rest days as 0; other metrics use only days with a value. detail "full" adds every daily value. Defaults to the last 28 days; at most 92.',
+        'Call when the user asks whether one metric is rising, falling or flat (is my resting HR coming down? am I running more?). Returns its mean, min and max with dates, latest value, slope_per_week (null under 5 values), total for training_load and running_km, the mean of the period before with change and change_pct, and notes. training_load and running_km count rest days as 0 and leave out days before the data starts; other metrics use only days with a value. detail "full" adds every daily value. Defaults to the last 28 days; at most 92, not past today.',
       inputSchema: z.object({
         metric: trendMetric.describe(
           "resting_hr (bpm), hrv (nightly average, ms), sleep_hours, sleep_score, stress (daily average), steps, body_battery_max, vo2max (running/generic), training_load (daily sum of Garmin training load), running_km (daily running distance)",

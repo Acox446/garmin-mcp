@@ -27,12 +27,11 @@ export const trendMetric = z.enum([
 ]);
 type TrendMetricName = z.infer<typeof trendMetric>;
 
-type UnfinishedToday = "complete" | "excluded" | "partial";
+type UnfinishedToday = "complete" | "excluded" | "total_so_far";
 
 type TrendMetric = {
   unit: string;
   decimals: number;
-  dailyTotal: boolean;
   unfinishedToday: UnfinishedToday;
   read: (data: GarminData, range: DateRange) => Promise<DatedValue[]>;
 };
@@ -67,56 +66,48 @@ const TREND_METRICS: Record<TrendMetricName, TrendMetric> = {
   resting_hr: {
     unit: "bpm",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "complete",
     read: async (data, range) => datedValues(await data.daily("daily_summary", range), byCalendarDate, restingHr),
   },
   hrv: {
     unit: "ms",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "complete",
     read: async (data, range) => datedValues(await data.daily("hrv", range), byCalendarDate, hrvMs),
   },
   sleep_hours: {
     unit: "h",
     decimals: 2,
-    dailyTotal: false,
     unfinishedToday: "complete",
     read: async (data, range) => datedValues(await data.daily("sleep", range), byCalendarDate, sleepHours),
   },
   sleep_score: {
     unit: "0-100",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "complete",
     read: async (data, range) => datedValues(await data.daily("sleep", range), byCalendarDate, sleepScore),
   },
   stress: {
     unit: "0-100",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "excluded",
     read: async (data, range) => datedValues(await data.daily("daily_summary", range), byCalendarDate, averageStress),
   },
   steps: {
     unit: "steps",
     decimals: 0,
-    dailyTotal: false,
     unfinishedToday: "excluded",
     read: async (data, range) => datedValues(await data.daily("daily_summary", range), byCalendarDate, steps),
   },
   body_battery_max: {
     unit: "0-100",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "excluded",
     read: async (data, range) => datedValues(await data.daily("daily_summary", range), byCalendarDate, bodyBatteryMax),
   },
   vo2max: {
     unit: "ml/kg/min",
     decimals: 1,
-    dailyTotal: false,
     unfinishedToday: "complete",
     read: async (data, range) =>
       datedValues(
@@ -128,16 +119,14 @@ const TREND_METRICS: Record<TrendMetricName, TrendMetric> = {
   training_load: {
     unit: "Garmin training load",
     decimals: 1,
-    dailyTotal: true,
-    unfinishedToday: "partial",
+    unfinishedToday: "total_so_far",
     read: async (data, range) =>
       dailyTotals(await data.activities(range), range, (activity) => activity.activityTrainingLoad ?? 0),
   },
   running_km: {
     unit: "km",
     decimals: 2,
-    dailyTotal: true,
-    unfinishedToday: "partial",
+    unfinishedToday: "total_so_far",
     read: async (data, range) =>
       dailyTotals((await data.activities(range)).filter(isRun), range, (run) => (run.distance ?? 0) / 1000),
   },
@@ -150,7 +139,7 @@ function unfinishedTodayNote(metric: TrendMetricName, range: DateRange, points: 
       return [];
     case "excluded":
       return range.start <= today && today <= range.end ? [`Today is not over, so today's ${metric} value is left out.`] : [];
-    case "partial":
+    case "total_so_far":
       return points.some(({ date }) => date === today) ? [`Today is not over, so today's ${metric} is partial.`] : [];
   }
 }
@@ -182,7 +171,8 @@ export async function trend(
   range: DateRange,
   detail: z.infer<typeof detailLevel>,
 ) {
-  const { unit, decimals, dailyTotal, unfinishedToday, read: readPoints } = TREND_METRICS[metric];
+  const { unit, decimals, unfinishedToday, read: readPoints } = TREND_METRICS[metric];
+  const dailyTotal = unfinishedToday === "total_so_far";
   const previous = periodBefore(range);
   const today = localToday();
   const [read, wellnessStart] = await Promise.all([

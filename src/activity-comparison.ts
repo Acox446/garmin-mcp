@@ -92,7 +92,7 @@ function toleranceAround(value: number): Bounds {
   return { min: value * (1 - SIMILAR_TOLERANCE), max: value * (1 + SIMILAR_TOLERANCE) };
 }
 
-function within(value: number | null | undefined, { min, max }: Bounds): boolean {
+function inBounds(value: number | null | undefined, { min, max }: Bounds): boolean {
   return typeof value === "number" && value >= min && value <= max;
 }
 
@@ -102,13 +102,13 @@ function similarityRule(reference: SummarizedActivity) {
     const bounds = toleranceAround(distance);
     return {
       bounds: { distance_km: { min: round(bounds.min / 1000, 2), max: round(bounds.max / 1000, 2) } },
-      isSimilar: (activity: SummarizedActivity) => within(activity.distance, bounds),
+      isSimilar: (activity: SummarizedActivity) => inBounds(activity.distance, bounds),
     };
   }
   const bounds = toleranceAround(reference.duration ?? 0);
   return {
     bounds: { duration_s: { min: round(bounds.min), max: round(bounds.max) } },
-    isSimilar: (activity: SummarizedActivity) => within(activity.duration, bounds),
+    isSimilar: (activity: SummarizedActivity) => inBounds(activity.duration, bounds),
   };
 }
 
