@@ -254,7 +254,7 @@ describe("get_today", () => {
       notes: [
         "Personal baselines need at least 14 days of data before the last 7; there are 0, so comparisons and most flags are not available yet.",
         "Fitness (CTL) and form (TSB) need about 42 days of history to be stable; there are 1.",
-        "The acute:chronic ratio and load-spike flag need 28 days of history; there are 1.",
+        "The 7-day ramp, acute:chronic ratio and load-spike flag need 28 days of history; there are 1.",
       ],
     });
   });
@@ -485,7 +485,7 @@ describe("get_athlete_context", () => {
       race_goals: [],
       notes: [
         "Fitness (CTL) and form (TSB) need about 42 days of history to be stable; there are 1.",
-        "The acute:chronic ratio and load-spike flag need 28 days of history; there are 1.",
+        "The 7-day ramp, acute:chronic ratio and load-spike flag need 28 days of history; there are 1.",
         "No runs in the last 90 days.",
       ],
     });

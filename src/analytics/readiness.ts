@@ -141,6 +141,17 @@ function sleepSummary(sleep: DailySleep[], asOf: string, historyStart: string) {
 }
 
 type Comparisons = Record<"hrv" | "resting_hr" | "breathing", Comparison>;
+type Answer = boolean | null;
+
+function allTrue(answers: Answer[]): Answer {
+  if (answers.includes(false)) return false;
+  return answers.includes(null) ? null : true;
+}
+
+function anyTrue(answers: Answer[]): Answer {
+  if (answers.includes(true)) return true;
+  return answers.includes(null) ? null : false;
+}
 
 function illnessWatch(asOf: string, rhr: Series, hrv: Series, breathing: Series, comparisons: Comparisons) {
   const rhrBand = comparisons.resting_hr.band;
@@ -149,7 +160,7 @@ function illnessWatch(asOf: string, rhr: Series, hrv: Series, breathing: Series,
   if (rhrBand === null) return { triggered: null, evidence: ["Resting HR baseline not ready"] };
   const rhrLimit = rhrBand.mean + ILLNESS_RHR_SD * rhrBand.sd;
   const lastDays = Array.from({ length: ILLNESS_DAYS }, (_, back) => addDays(asOf, -back));
-  const rhrElevated = lastDays.every((date) => (rhr.get(date) ?? -Infinity) >= rhrLimit);
+  const rhrElevated = allTrue(lastDays.map((date) => mapPresent(rhr.get(date), (value) => value >= rhrLimit)));
   const lastHrv = hrv.get(asOf);
   const hrvLow =
     lastHrv === undefined || hrvBand === null ? null : Math.log(lastHrv) <= hrvBand.mean - ILLNESS_HRV_SD * hrvBand.sd;
@@ -158,13 +169,13 @@ function illnessWatch(asOf: string, rhr: Series, hrv: Series, breathing: Series,
     lastBreathing === undefined || breathingBand === null
       ? null
       : lastBreathing >= breathingBand.mean + ILLNESS_BREATHING_SD * breathingBand.sd;
-  const answer = (value: boolean | null) => (value === null ? "not available" : value ? "yes" : "no");
+  const answer = (value: Answer) => (value === null ? "not available" : value ? "yes" : "no");
   const evidence = [
-    `Resting HR at or above ${String(round(rhrLimit, 1))} bpm (baseline + 2 SD) on each of the last ${String(ILLNESS_DAYS)} days: ${rhrElevated ? "yes" : "no"}`,
+    `Resting HR at or above ${String(round(rhrLimit, 1))} bpm (baseline + 2 SD) on each of the last ${String(ILLNESS_DAYS)} days: ${answer(rhrElevated)}`,
     `Last night's HRV at or below baseline - 1 SD: ${answer(hrvLow)}`,
     `Last night's breathing rate at or above baseline + 2 SD: ${answer(breathingHigh)}`,
   ];
-  return { triggered: rhrElevated && (hrvLow === true || breathingHigh === true), evidence };
+  return { triggered: allTrue([rhrElevated, anyTrue([hrvLow, breathingHigh])]), evidence };
 }
 
 export function readiness({ asOf, historyStart, hrv, sleep, days, load }: ReadinessInputs) {

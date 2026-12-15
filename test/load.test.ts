@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { trainingLoad } from "../src/analytics/load.js";
+import { eachDate } from "../src/dates.js";
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 
 function session(date: string, load: number, zoneMinutes: number[] = []): SummarizedActivity {
@@ -86,14 +87,27 @@ describe("trainingLoad", () => {
     expect(result.intensity_7d).toEqual({ minutes: 100, low_pct: 60, moderate_pct: 30, high_pct: 10 });
   });
 
-  it("withholds the ratio and flags while history is too short, and says why", () => {
+  it("withholds the ramp, the ratio and flags while history is too short, and says why", () => {
     const result = trainingLoad({ asOf: "2026-12-07", historyStart: "2026-11-30", activities: [session("2026-12-06", 134)] });
+    expect(result.ramp_7d).toBeNull();
     expect(result.acute_chronic_ratio).toBeNull();
     expect(result.load_spike).toBeNull();
     expect(result.notes).toEqual([
       "Fitness (CTL) and form (TSB) need about 42 days of history to be stable; there are 8.",
-      "The acute:chronic ratio and load-spike flag need 28 days of history; there are 8.",
+      "The 7-day ramp, acute:chronic ratio and load-spike flag need 28 days of history; there are 8.",
     ]);
+  });
+
+  it("reports the 7-day change in fitness from 28 days of history, not from 27", () => {
+    const dates = eachDate({ start: "2026-11-10", end: "2026-12-07" });
+    const loads = dates.map((_, index) => (index < 21 ? 100 : 200));
+    const activities = dates.map((date, index) => session(date, loads[index] ?? 0));
+    expect(trainingLoad({ asOf: "2026-12-06", historyStart: "2026-11-10", activities }).ramp_7d).toBeNull();
+    const result = trainingLoad({ asOf: "2026-12-07", historyStart: "2026-11-10", activities });
+    const weights = loads.map((_, index) => (1 - CTL_STEP) ** (loads.length - 1 - index));
+    const weightedMean =
+      loads.reduce((sum, load, index) => sum + load * (weights[index] ?? 0), 0) / weights.reduce((sum, weight) => sum + weight, 0);
+    expect(result.ramp_7d).toBeCloseTo(weightedMean - 100, 1);
   });
 
   it("ignores sessions before the first day of history", () => {

@@ -232,7 +232,7 @@ curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 
 
 - **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, unreadable files, error) in the database.
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
-- **After a reboot:** LaunchAgents start only when you log in, so enable automatic login or log in after a restart.
+- **After a reboot:** LaunchAgents start only when you log in, so the server, the tunnel and the sync stay down until you do. Enable automatic login if you can; with FileVault on, macOS does not allow it, and you have to log in at the Mac after every restart.
 - **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files.
 
 ## Development

@@ -17,6 +17,12 @@ import { registerAllTools, SERVER_INSTRUCTIONS } from "./register.js";
 export const MCP_PATH = "/mcp";
 export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
 
+const MAX_LOGGED_FIELD_LENGTH = 120;
+
+function loggable(value: string): string {
+  return value.slice(0, MAX_LOGGED_FIELD_LENGTH).replace(/[^\x21-\x7e]/g, "?");
+}
+
 function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && key in value ? (value as Record<string, unknown>)[key] : undefined;
 }
@@ -26,7 +32,7 @@ function rpcCall(body: unknown): string {
   if (typeof method !== "string") return "";
   const params = field(body, "params");
   const target = [field(params, "name"), field(params, "uri")].find((value) => typeof value === "string");
-  return typeof target === "string" ? ` ${method} ${target}` : ` ${method}`;
+  return typeof target === "string" ? ` ${loggable(method)} ${loggable(target)}` : ` ${loggable(method)}`;
 }
 
 function logRequests(req: Request, res: Response, next: NextFunction): void {
@@ -35,7 +41,7 @@ function logRequests(req: Request, res: Response, next: NextFunction): void {
   res.on("finish", () => {
     const ms = Math.round(performance.now() - startedAt);
     const call = rpcCall(req.body);
-    console.log(`${new Date().toISOString()} ${method} ${path}${call} ${String(res.statusCode)} ${String(ms)}ms`);
+    console.log(`${new Date().toISOString()} ${method} ${loggable(path)}${call} ${String(res.statusCode)} ${String(ms)}ms`);
   });
   next();
 }
@@ -146,6 +152,7 @@ export function createApp(
       issuerUrl: provider.issuerUrl,
       resourceServerUrl: mcpUrl,
       resourceName: "Garmin (personal)",
+      clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
     }),
   );
   app.post(CONSENT_PATH, express.urlencoded({ extended: false }), (req, res, next) => {

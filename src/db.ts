@@ -96,6 +96,10 @@ const MIGRATIONS = [
   `
   UPDATE activities SET analysis = NULL, file_parsed_at = NULL WHERE analysis <> 'null';
   `,
+  `
+  UPDATE oauth_clients SET data = json_set(data, '$.client_secret_expires_at', 0)
+  WHERE json_extract(data, '$.client_secret_expires_at') > 0;
+  `,
 ];
 
 export function openDatabase(path: string): Db {
@@ -109,6 +113,11 @@ export function openDatabase(path: string): Db {
 function migrate(db: Db): void {
   db.transaction(() => {
     const current = db.pragma("user_version", { simple: true }) as number;
+    if (current > MIGRATIONS.length) {
+      throw new Error(
+        `The database is at schema version ${String(current)}, newer than the ${String(MIGRATIONS.length)} this build knows. Deploy the build that wrote it.`,
+      );
+    }
     for (const sql of MIGRATIONS.slice(current)) db.exec(sql);
     db.pragma(`user_version = ${String(MIGRATIONS.length)}`);
   }).immediate();

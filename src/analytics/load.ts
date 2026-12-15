@@ -6,7 +6,7 @@ import { mean, populationSd } from "./stats.js";
 
 const CTL_DAYS = 42;
 const ATL_DAYS = 7;
-const RATIO_MIN_HISTORY_DAYS = 28;
+const TREND_MIN_HISTORY_DAYS = 28;
 const LOAD_SPIKE_RATIO = 1.5;
 const RECENT_DAYS = 14;
 
@@ -67,7 +67,8 @@ export function trainingLoad(inputs: LoadInputs) {
   const fitness = ctl[last] ?? 0;
   const fatigue = atl[last] ?? 0;
   const historyDays = dates.length;
-  const ratio = historyDays >= RATIO_MIN_HISTORY_DAYS && fitness > 0 ? fatigue / fitness : null;
+  const trendReady = historyDays >= TREND_MIN_HISTORY_DAYS;
+  const ratio = trendReady && fitness > 0 ? fatigue / fitness : null;
 
   const week = loads.slice(-7);
   const weekMean = week.length === 7 ? mean(week) : null;
@@ -81,9 +82,9 @@ export function trainingLoad(inputs: LoadInputs) {
   if (historyDays < CTL_DAYS) {
     notes.push(`Fitness (CTL) and form (TSB) need about ${String(CTL_DAYS)} days of history to be stable; there are ${String(historyDays)}.`);
   }
-  if (historyDays < RATIO_MIN_HISTORY_DAYS) {
+  if (!trendReady) {
     notes.push(
-      `The acute:chronic ratio and load-spike flag need ${String(RATIO_MIN_HISTORY_DAYS)} days of history; there are ${String(historyDays)}.`,
+      `The 7-day ramp, acute:chronic ratio and load-spike flag need ${String(TREND_MIN_HISTORY_DAYS)} days of history; there are ${String(historyDays)}.`,
     );
   }
 
@@ -94,7 +95,7 @@ export function trainingLoad(inputs: LoadInputs) {
     fitness_ctl: round(fitness, 1),
     fatigue_atl: round(fatigue, 1),
     form_tsb: round((ctl[last - 1] ?? 0) - (atl[last - 1] ?? 0), 1),
-    ramp_7d: historyDays > 7 ? round(fitness - (ctl[last - 7] ?? 0), 1) : null,
+    ramp_7d: trendReady ? round(fitness - (ctl[last - 7] ?? 0), 1) : null,
     acute_chronic_ratio: ratio === null ? null : round(ratio, 2),
     load_spike: ratio === null ? null : ratio > LOAD_SPIKE_RATIO,
     load_7d: round(load7d, 1),
