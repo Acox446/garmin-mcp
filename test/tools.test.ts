@@ -2,7 +2,19 @@ import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHARTS_URI } from "../src/charts.js";
 import { localDateTime } from "../src/dates.js";
-import { callError, callJson, CHART_HTML, connect, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { dailySummaryView, sleepView } from "../src/views.js";
+import {
+  callError,
+  callJson,
+  CHART_HTML,
+  connect,
+  dailySummary,
+  freezeMadridEvening,
+  sleepNight,
+  stubGarmin,
+  TODAY,
+  YESTERDAY,
+} from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -206,6 +218,80 @@ describe("analytics tools on a new account", () => {
     expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 2, fitness_ctl: 0 });
     const readiness = await callJson("get_readiness", { date: TODAY });
     expect(readiness).toMatchObject({ as_of: TODAY, verdict: "insufficient_data", flags: [] });
+  });
+});
+
+describe("detail levels", () => {
+  function stubFullDays(): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/sleep-service")) return Response.json([sleepNight(YESTERDAY), sleepNight(TODAY)]);
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [dailySummary(YESTERDAY), dailySummary(TODAY)] });
+      if (url.pathname.startsWith("/hrv-service")) return Response.json({ hrvSummaries: [] });
+      return Response.json([]);
+    });
+  }
+
+  function firstDay(answer: Record<string, unknown>): Record<string, unknown> {
+    return (answer["days"] as Record<string, unknown>[])[0] ?? {};
+  }
+
+  it("give the main sleep fields per night by default, with the same names and values as detail full", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const range = { start_date: YESTERDAY, end_date: TODAY };
+    const full = firstDay(await callJson("get_sleep", { ...range, detail: "full" }));
+    const summary = firstDay(await callJson("get_sleep", range));
+    expect(full).toEqual(sleepView(sleepNight(YESTERDAY)));
+    expect(Object.keys(summary)).toEqual([
+      "date",
+      "total_s",
+      "total",
+      "deep_s",
+      "light_s",
+      "rem_s",
+      "awake_s",
+      "score",
+      "score_quality",
+      "sleep_start",
+      "sleep_end",
+      "sleep_need_min",
+    ]);
+    expect(full).toMatchObject(summary);
+  });
+
+  it("give the main daily summary fields per day by default, with the same names and values as detail full", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const range = { start_date: YESTERDAY, end_date: TODAY };
+    const full = firstDay(await callJson("get_daily_summary", { ...range, detail: "full" }));
+    const summary = firstDay(await callJson("get_daily_summary", range));
+    expect(full).toEqual(dailySummaryView(dailySummary(YESTERDAY)));
+    expect(Object.keys(summary)).toEqual([
+      "date",
+      "resting_hr",
+      "stress_avg",
+      "body_battery_min",
+      "body_battery_max",
+      "body_battery_latest",
+      "steps",
+      "intensity_minutes_moderate",
+      "intensity_minutes_vigorous",
+      "calories_active",
+      "calories_total",
+    ]);
+    expect(full).toMatchObject(summary);
+  });
+
+  it("leave the method and the daily load list out of the analysis summaries", async () => {
+    freezeMadridEvening();
+    stubFullDays();
+    const { last_14_days, method: loadMethod, ...load } = await callJson("get_training_load", { detail: "full" });
+    expect(last_14_days).toHaveLength(2);
+    expect(loadMethod).toEqual(expect.any(String));
+    expect(await callJson("get_training_load", {})).toEqual(load);
+    const { method: readinessMethod, ...readiness } = await callJson("get_readiness", { detail: "full" });
+    expect(readinessMethod).toEqual(expect.any(String));
+    expect(await callJson("get_readiness", {})).toEqual(readiness);
   });
 });
 

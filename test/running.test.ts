@@ -3,6 +3,7 @@ import { raceTimeForVdot, riegel, runningPerformance, trainingPaces, vdot } from
 import type { SummarizedActivity } from "../src/garmin/schemas.js";
 import type { RunAnalysis } from "../src/fit.js";
 import type { RaceGoal } from "../src/goals.js";
+import { runningSummary } from "../src/insights.js";
 
 function run(id: number, date: string, splits: Partial<SummarizedActivity>, typeKey = "running"): SummarizedActivity {
   return { activityId: id, startTimeGMT: `${date} 07:00:00`, activityType: { typeKey }, ...splits };
@@ -161,6 +162,19 @@ describe("runningPerformance", () => {
       [2, 29],
       [3, 5],
     ]);
+  });
+
+  it("keeps the 5 most recent runs of the efficiency trend in the summary, counts them all, and drops the method", () => {
+    const runs = Array.from({ length: 7 }, (_, index) => run(10 + index, `2026-11-2${String(index)}`, { distance: 8000 }));
+    const report = runningPerformance({
+      ...inputs,
+      activities: runs,
+      analyses: new Map(runs.map((entry) => [entry.activityId, analysis(40, 5)])),
+    });
+    const { efficiency_trend_runs, ...summary } = runningSummary(report);
+    expect(summary.efficiency_trend.map((entry) => entry.activity_id)).toEqual([12, 13, 14, 15, 16]);
+    expect(efficiency_trend_runs).toBe(7);
+    expect({ ...summary, efficiency_trend: report.efficiency_trend, method: report.method }).toEqual(report);
   });
 
   it("says so when there are no runs to learn from", () => {

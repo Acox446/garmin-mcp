@@ -29,6 +29,11 @@ export async function trainingLoadReport(data: GarminData, asOf: string) {
   return trainingLoad({ asOf, historyStart: start, activities });
 }
 
+export function trainingLoadSummary(report: Awaited<ReturnType<typeof trainingLoadReport>>) {
+  const { last_14_days, method, ...summary } = report;
+  return summary;
+}
+
 export async function dailyLoadReport(data: GarminData, range: DateRange) {
   const [activities, start] = await Promise.all([data.activities(lookback(range.end)), historyStart(data, range.end)]);
   return {
@@ -46,6 +51,11 @@ export async function readinessReport(data: GarminData, asOf: string) {
     data.daily("daily_summary", window),
   ]);
   return readiness({ asOf, historyStart: load.history_start, hrv, sleep, days, load });
+}
+
+export function readinessSummary(report: Awaited<ReturnType<typeof readinessReport>>) {
+  const { method, ...summary } = report;
+  return summary;
 }
 
 const MAX_FILE_DOWNLOADS_PER_CALL = 12;
@@ -109,4 +119,15 @@ export async function runningReport(data: GarminData, goals: GoalStore, asOf: st
   const { analyses, notes } = await runAnalyses(data, activities.filter(isAnalysableRun));
   const report = runningPerformance({ asOf, activities, goals: goals.all(), analyses, heartRate });
   return { ...report, notes: [...report.notes, ...notes] };
+}
+
+const SUMMARY_TREND_RUNS = 5;
+
+export function runningSummary(report: Awaited<ReturnType<typeof runningReport>>) {
+  const { method, ...summary } = report;
+  return {
+    ...summary,
+    efficiency_trend: summary.efficiency_trend.slice(-SUMMARY_TREND_RUNS),
+    efficiency_trend_runs: summary.efficiency_trend.length,
+  };
 }

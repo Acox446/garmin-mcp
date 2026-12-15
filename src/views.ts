@@ -231,6 +231,12 @@ export function sleepView(night: DailySleep) {
   };
 }
 
+export function sleepBriefView(night: DailySleep) {
+  const { date, total_s, total, deep_s, light_s, rem_s, awake_s, score, score_quality, sleep_start, sleep_end, sleep_need_min } =
+    sleepView(night);
+  return { date, total_s, total, deep_s, light_s, rem_s, awake_s, score, score_quality, sleep_start, sleep_end, sleep_need_min };
+}
+
 function snakeCase(key: string): string {
   return key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
 }
@@ -268,6 +274,35 @@ export function dailySummaryView(day: DailySummary) {
     body_battery_events: (day.bodyBattery?.activityEvents ?? []).map(bodyBatteryEventView),
     calories_active: day.calories?.burnedActive ?? null,
     calories_total: day.calories?.burnedTotal ?? null,
+  };
+}
+
+export function dailySummaryBriefView(day: DailySummary) {
+  const {
+    date,
+    resting_hr,
+    stress_avg,
+    body_battery_min,
+    body_battery_max,
+    body_battery_latest,
+    steps,
+    intensity_minutes_moderate,
+    intensity_minutes_vigorous,
+    calories_active,
+    calories_total,
+  } = dailySummaryView(day);
+  return {
+    date,
+    resting_hr,
+    stress_avg,
+    body_battery_min,
+    body_battery_max,
+    body_battery_latest,
+    steps,
+    intensity_minutes_moderate,
+    intensity_minutes_vigorous,
+    calories_active,
+    calories_total,
   };
 }
 

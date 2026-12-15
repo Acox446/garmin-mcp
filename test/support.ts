@@ -52,3 +52,82 @@ export function freezeMadridEvening(): void {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${TODAY}T20:00:00Z`));
 }
+
+export function sleepNight(calendarDate: string) {
+  const end = Date.parse(`${calendarDate}T06:10:00Z`);
+  const score = (value: number, qualifierKey: string) => ({ value, qualifierKey });
+  return {
+    calendarDate,
+    sleepTimeSeconds: 26_520,
+    deepSleepSeconds: 5_100,
+    lightSleepSeconds: 14_460,
+    remSleepSeconds: 6_960,
+    awakeSleepSeconds: 780,
+    sleepStartTimestampGMT: end - 27_300_000,
+    sleepEndTimestampGMT: end,
+    sleepScores: {
+      overall: score(82, "GOOD"),
+      totalDuration: score(80, "GOOD"),
+      stress: score(90, "EXCELLENT"),
+      awakeCount: score(70, "FAIR"),
+      remPercentage: score(85, "GOOD"),
+      restlessness: score(75, "FAIR"),
+      lightPercentage: score(88, "EXCELLENT"),
+      deepPercentage: score(84, "GOOD"),
+    },
+    sleepScoreFeedback: "POSITIVE_LONG_AND_DEEP",
+    napTimeSeconds: 1_200,
+    averageRespirationValue: 14.2,
+    lowestRespirationValue: 11,
+    highestRespirationValue: 19,
+    awakeCount: 2,
+    avgSleepStress: 14.6,
+    avgHeartRate: 49,
+    sleepNeed: { baseline: 480, actual: 470, feedback: "NO_CHANGE_BALANCED" },
+    nextSleepNeed: { baseline: 480, actual: 460, feedback: "DECREASED" },
+  };
+}
+
+export function dailySummary(calendarDate: string) {
+  const event = (eventType: string, hour: string, impact: number, shortFeedback: string) => ({
+    eventType,
+    eventStartTimeGmt: `${calendarDate}T${hour}:00:00.0`,
+    durationInMillis: 3_600_000,
+    bodyBatteryImpact: impact,
+    shortFeedback,
+  });
+  return {
+    calendarDate,
+    includesWellnessData: true,
+    wellnessChronology: { endTimestampGmt: `${calendarDate}T21:00:00.0` },
+    heartRate: { restingValue: 48, minValue: 44, maxValue: 162 },
+    stress: {
+      avgLevel: 27,
+      maxLevel: 96,
+      qualifier: "BALANCED",
+      restDurationInMillis: 31_200_000,
+      lowStressDurationInMillis: 19_800_000,
+      mediumStressDurationInMillis: 7_200_000,
+      highStressDurationInMillis: 1_800_000,
+      activityDurationInMillis: 5_400_000,
+      uncategorizedDurationInMillis: 2_400_000,
+    },
+    bodyBattery: {
+      minValue: 22,
+      maxValue: 88,
+      chargedValue: 61,
+      drainedValue: 58,
+      latestValue: 31,
+      activityEvents: [
+        event("SLEEP", "00", 55, "SLEEP_RESTFUL_PERIOD"),
+        event("ACTIVITY", "08", -14, "EXERCISE_TRAINING_AEROBIC"),
+        event("STRESS", "12", -6, "HIGH_STRESS_LEVEL"),
+        event("RECOVERY", "15", 4, "RESTFUL_PERIOD"),
+      ],
+    },
+    respiration: { avgValue: 15, minValue: 10, maxValue: 24 },
+    calories: { burnedActive: 820, burnedTotal: 2_610 },
+    movement: { steps: { value: 11_284, goal: 9_000 } },
+    intensityMinutes: { moderate: 22, vigorous: 41, goal: 150 },
+  };
+}
