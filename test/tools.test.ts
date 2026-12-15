@@ -1,65 +1,13 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { McpServer } from "@modelcontextprotocol/server";
+import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CHARTS_URI, registerChartTools } from "../src/charts.js";
-import { GarminData } from "../src/data.js";
+import { CHARTS_URI } from "../src/charts.js";
 import { localDateTime } from "../src/dates.js";
-import { openDatabase } from "../src/db.js";
-import { GarminClient } from "../src/garmin/client.js";
-import { GoalStore } from "../src/goals.js";
-import { Store } from "../src/store.js";
-import { registerTools } from "../src/tools.js";
-
-const TOKEN = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url")}.y`;
-
-type GarminRoute = (url: URL) => Response;
-
-function stubGarmin(route: GarminRoute): void {
-  vi.stubGlobal("fetch", (input: URL) =>
-    Promise.resolve(input.pathname.startsWith("/personalapitoken-service") ? new Response(TOKEN) : route(input)),
-  );
-}
-
-const CHART_HTML = "<!doctype html><title>charts</title>";
-
-async function connect(): Promise<Client> {
-  const server = new McpServer({ name: "garmin-test", version: "1" });
-  const db = openDatabase(":memory:");
-  const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
-  registerTools(server, data, new GoalStore(db));
-  registerChartTools(server, data, CHART_HTML);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(clientTransport);
-  return client;
-}
-
-async function callError(name: string, args: Record<string, unknown>): Promise<string> {
-  const result = await (await connect()).callTool({ name, arguments: args });
-  expect(result.isError).toBe(true);
-  const [content] = result.content as { type: string; text: string }[];
-  return content?.text ?? "";
-}
+import { callError, callJson, CHART_HTML, connect, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-
-const TODAY = "2026-12-07";
-const YESTERDAY = "2026-12-06";
-
-function freezeMadridEvening(): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(`${TODAY}T20:00:00Z`));
-}
-
-async function callJson(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const result = await (await connect()).callTool({ name, arguments: args });
-  const [content] = result.content as { type: string; text: string }[];
-  return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
-}
 
 describe("range limits", () => {
   it("refuses ranges longer than 92 days and says how to narrow them", async () => {

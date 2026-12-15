@@ -1,0 +1,12 @@
+import type { McpServer } from "@modelcontextprotocol/server";
+import { registerChartTools } from "./charts.js";
+import type { GarminData } from "./data.js";
+import type { GoalStore } from "./goals.js";
+import { registerTools } from "./tools.js";
+
+type ToolDependencies = { data: GarminData; goals: GoalStore; chartsHtml: string };
+
+export function registerAllTools(server: McpServer, { data, goals, chartsHtml }: ToolDependencies): void {
+  registerTools(server, data, goals);
+  registerChartTools(server, data, chartsHtml);
+}

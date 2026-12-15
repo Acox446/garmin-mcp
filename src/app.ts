@@ -9,11 +9,10 @@ import { mcpAuthRouter } from "@modelcontextprotocol/server-legacy/auth";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { CONSENT_PATH } from "./auth/consent-page.js";
 import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
-import { registerChartTools } from "./charts.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import type { GoalStore } from "./goals.js";
-import { registerTools } from "./tools.js";
+import { registerAllTools } from "./register.js";
 
 export const MCP_PATH = "/mcp";
 export const GITHUB_CALLBACK_PATH = "/oauth/github/callback";
@@ -71,8 +70,7 @@ function mcpHandler(data: GarminData, goals: GoalStore, chartsHtml: string) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "garmin", version: "0.1.0" });
-      registerTools(server, data, goals);
-      registerChartTools(server, data, chartsHtml);
+      registerAllTools(server, { data, goals, chartsHtml });
       return server;
     },
     { onerror: logMcpError, maxSubscriptions: MAX_SUBSCRIPTIONS },
