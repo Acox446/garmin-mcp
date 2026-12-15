@@ -56,7 +56,7 @@ function chartResult(chart: ChartData): CallToolResult {
 const SHOWS = "Shows an interactive chart in Claude and returns the plotted numbers.";
 
 const pastRange = dateRange.refine(
-  ({ end_date }) => end_date <= localToday(),
+  ({ end_date }) => end_date === undefined || end_date <= localToday(),
   `end_date cannot be after today (${TIME_ZONE}); charts show only days that have happened`,
 );
 
@@ -75,7 +75,7 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_hrv_chart",
     {
       title: "Show HRV chart",
-      description: `${SHOWS} Nightly average HRV (ms), its rolling 7-night mean and Garmin's balanced baseline range, per night between two dates (${TIME_ZONE}). Use when the user wants to see their HRV trend; use get_hrv for the numbers alone.`,
+      description: `${SHOWS} Nightly average HRV (ms), its rolling 7-night mean and Garmin's balanced baseline range, per night between two dates (${TIME_ZONE}); defaults to the last 7 days. Use when the user wants to see their HRV trend; use get_hrv for the numbers alone.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,
@@ -92,7 +92,7 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_training_load_chart",
     {
       title: "Show training load chart",
-      description: `${SHOWS} Daily Garmin training load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below, per day between two dates (${TIME_ZONE}); computed with get_training_load's method from history_start, the first day with data in the 180 days before end_date. Use when the user wants to see their load trend; use get_training_load for today's status.`,
+      description: `${SHOWS} Daily Garmin training load with fitness (CTL) and fatigue (ATL) lines, and form (TSB) below, per day between two dates (${TIME_ZONE}), by default the last 7 days; computed with get_training_load's method from history_start, the first day with data in the 180 days before end_date. Use when the user wants to see their load trend; use get_training_load for today's status.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,
@@ -109,7 +109,7 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     "show_hr_zones_chart",
     {
       title: "Show heart-rate zones chart",
-      description: `${SHOWS} Minutes in each heart-rate zone (1-5) per week (Monday start) across all activities between two dates (${TIME_ZONE}); days_in_range says how much of a week at either end the range covers.`,
+      description: `${SHOWS} Minutes in each heart-rate zone (1-5) per week (Monday start) across all activities between two dates (${TIME_ZONE}), by default the last 7 days; days_in_range says how much of a week at either end the range covers.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,

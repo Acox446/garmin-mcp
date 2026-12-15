@@ -1,7 +1,7 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { GarminData } from "./data.js";
-import { addDays, dayCount, eachDate, isIsoDate, localToday, TIME_ZONE, type DateRange } from "./dates.js";
+import { addDays, dayCount, eachDate, isIsoDate, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import { readinessReport, runningReport, trainingLoadReport } from "./insights.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
@@ -19,8 +19,12 @@ import {
 const isoDate = z.string().refine(isIsoDate, "Expected a calendar date in YYYY-MM-DD format");
 
 export const dateRange = z.object({
-  start_date: isoDate.describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}`),
-  end_date: isoDate.describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date`),
+  start_date: isoDate
+    .optional()
+    .describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to 6 days before end_date`),
+  end_date: isoDate
+    .optional()
+    .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; at most 92 days after start_date; defaults to today`),
 });
 
 const asOfDate = z.object({
@@ -39,14 +43,21 @@ function json(value: unknown): CallToolResult {
 }
 
 const MAX_RANGE_DAYS = 92;
+const DEFAULT_RANGE_DAYS = 7;
 
-export function toRange({ start_date, end_date }: { start_date: string; end_date: string }): DateRange {
-  if (start_date > end_date) throw new Error(`start_date ${start_date} is after end_date ${end_date}`);
-  const range = { start: start_date, end: end_date };
+export function toRange({ start_date, end_date }: z.infer<typeof dateRange>): DateRange {
+  const end = end_date ?? localToday();
+  const range = { start: start_date ?? addDays(end, -(DEFAULT_RANGE_DAYS - 1)), end };
+  const endUsed = end_date === undefined ? `end_date ${end} (today, as end_date was not given)` : `end_date ${end}`;
+  if (range.start > end) {
+    throw new Error(
+      `start_date ${range.start} is after ${endUsed}. Pass a start_date on or before ${end}, or an end_date on or after ${range.start}.`,
+    );
+  }
   const days = dayCount(range);
   if (days > MAX_RANGE_DAYS) {
     throw new Error(
-      `The range ${start_date}..${end_date} covers ${String(days)} days; tools accept at most ${String(MAX_RANGE_DAYS)} days per call. Split it into shorter ranges, or use get_weekly_report for week totals.`,
+      `The range from start_date ${range.start} to ${endUsed} covers ${String(days)} days; tools accept at most ${String(MAX_RANGE_DAYS)} days per call. Split it into shorter ranges, or use get_weekly_report for week totals.`,
     );
   }
   return range;
@@ -55,6 +66,7 @@ export function toRange({ start_date, end_date }: { start_date: string; end_date
 const FRESHNESS_NOTE =
   "When the range reaches yesterday or today, watch_data_through is the time up to which the watch has uploaded today's data, or null if it has not uploaded anything today; recent data after that time may simply not be synced yet.";
 const MISSING_NOTE = "missing_dates lists requested dates up to today with no record.";
+const DEFAULT_RANGE = "Defaults to the last 7 days.";
 
 async function freshness(data: GarminData, range: DateRange): Promise<{ watch_data_through?: string | null }> {
   if (range.end < addDays(localToday(), -1)) return {};
@@ -141,14 +153,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "List activities",
       description:
-        `Activities that started between two dates (${TIME_ZONE}): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${FRESHNESS_NOTE}`,
+        `Activities that started between two dates (${TIME_ZONE}): id, local date/time, type, duration, distance, average pace (running, walking and hiking only), average/max heart rate, calories, Garmin training load and aerobic/anaerobic training effect. ${DEFAULT_RANGE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
     async (args) => {
       const range = toRange(args);
       const [activities, fresh] = await Promise.all([data.activities(range), freshness(data, range)]);
-      return json({ ...fresh, activities: activities.map(activityListItem) });
+      return json({ range, ...fresh, activities: activities.map(activityListItem) });
     },
   );
 
@@ -186,7 +198,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_sleep",
     {
       title: "Get sleep",
-      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in ${TIME_ZONE}, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per night, keyed by wake-up date: total, deep, light, REM and awake time, sleep score with Garmin's rating of each factor, sleep start/end in ${TIME_ZONE}, breathing rate, sleep stress, average heart rate, awakenings, naps taken on that date, and Garmin's sleep need for that night and the next (minutes). ${DEFAULT_RANGE} ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -194,6 +206,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       const range = toRange(args);
       const [nights, fresh] = await Promise.all([data.daily("sleep", range), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
         days: nights.map(sleepView),
@@ -206,7 +219,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get HRV",
       description:
-        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline for the weekly average (below low_below_ms is LOW; from balanced_from_ms to balanced_to_ms is BALANCED; between low_below_ms and balanced_from_ms, or above balanced_to_ms, is UNBALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+        `Nightly average HRV (ms) per night, Garmin's HRV status, weekly average and feedback, Garmin's personal baseline for the weekly average (below low_below_ms is LOW; from balanced_from_ms to balanced_to_ms is BALANCED; between low_below_ms and balanced_from_ms, or above balanced_to_ms, is UNBALANCED; null until Garmin has about 3 weeks of nights), plus a computed rolling mean over the 7 nights ending on each date. ${DEFAULT_RANGE} ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -214,6 +227,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       const range = toRange(args);
       const [nights, fresh] = await Promise.all([data.daily("hrv", hrvFetchRange(range)), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
         days: hrvDays(nights, range),
@@ -225,7 +239,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_daily_summary",
     {
       title: "Get daily summary",
-      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity/uncategorized); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
+      description: `Per day: resting heart rate; stress (average, max, minutes in rest/low/medium/high/activity/uncategorized); Body Battery (min, max, charged, drained, latest, and what each sleep, activity or stressful period charged or drained); breathing rate; steps; intensity minutes; active and total calories. ${DEFAULT_RANGE} ${MISSING_NOTE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
@@ -233,6 +247,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       const range = toRange(args);
       const [days, fresh] = await Promise.all([data.daily("daily_summary", range), freshness(data, range)]);
       return json({
+        range,
         ...fresh,
         missing_dates: missingDates(range, new Set(days.map((day) => day.calendarDate))),
         days: days.map(dailySummaryView),
@@ -244,14 +259,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     "get_vo2max",
     {
       title: "Get VO2 max",
-      description: `Daily VO2 max estimates (running/generic and cycling) for days where Garmin recorded one; Garmin updates it only after some activities, so most days have none. ${FRESHNESS_NOTE}`,
+      description: `Daily VO2 max estimates (running/generic and cycling) for days where Garmin recorded one; Garmin updates it only after some activities, so most days have none. ${DEFAULT_RANGE} ${FRESHNESS_NOTE}`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
     async (args) => {
       const range = toRange(args);
       const [days, fresh] = await Promise.all([data.daily("vo2max", range), freshness(data, range)]);
-      return json({ ...fresh, days: days.map(vo2maxView) });
+      return json({ range, ...fresh, days: days.map(vo2maxView) });
     },
   );
 
@@ -307,18 +322,23 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       title: "Get weekly report",
       description:
         "Seven days starting at week_start: running km, run count, longest run (duration, average HR), time per HR zone across all activities, average sleep, average resting HR, and the week's average HRV compared with the previous 4 weeks.",
-      inputSchema: z.object({ week_start: isoDate.describe("First day of the week, YYYY-MM-DD (usually a Monday)") }),
+      inputSchema: z.object({
+        week_start: isoDate
+          .optional()
+          .describe("First day of the week, YYYY-MM-DD (usually a Monday); defaults to the Monday of the current week"),
+      }),
       annotations: READ_ONLY,
     },
     async ({ week_start }) => {
-      const week = weekRange(week_start);
+      const weekStart = week_start ?? mondayOf(localToday());
+      const week = weekRange(weekStart);
       const [activities, sleep, dailySummaries, hrv] = await Promise.all([
         data.activities(week),
         data.daily("sleep", week),
         data.daily("daily_summary", week),
-        data.daily("hrv", { start: hrvBaselineRange(week_start).start, end: week.end }),
+        data.daily("hrv", { start: hrvBaselineRange(weekStart).start, end: week.end }),
       ]);
-      return json(weeklyReport({ weekStart: week_start, activities, sleep, dailySummaries, hrv }));
+      return json(weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }));
     },
   );
 }

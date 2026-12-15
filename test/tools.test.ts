@@ -32,6 +32,56 @@ describe("range limits", () => {
   });
 });
 
+describe("default dates", () => {
+  function stubNoData(): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      if (url.pathname.startsWith("/hrv-service")) return Response.json({ hrvSummaries: [] });
+      return Response.json([]);
+    });
+  }
+
+  it("answers for the last 7 days ending today when no dates are given, and says which days it used first", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    const sleep = await callJson("get_sleep", {});
+    expect(Object.keys(sleep)[0]).toBe("range");
+    expect(sleep["range"]).toEqual({ start: "2026-12-01", end: TODAY });
+  });
+
+  it("runs from start_date through today, or covers the 7 days ending on end_date", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    expect((await callJson("get_vo2max", { start_date: "2026-12-04" }))["range"]).toEqual({ start: "2026-12-04", end: TODAY });
+    expect((await callJson("get_vo2max", { end_date: "2026-11-30" }))["range"]).toEqual({ start: "2026-11-24", end: "2026-11-30" });
+  });
+
+  it("names the end date it used when only start_date was given and the range is invalid", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    expect(await callError("get_vo2max", { start_date: "2026-12-09" })).toMatch(
+      /start_date 2026-12-09 is after end_date 2026-12-07 \(today, as end_date was not given\).*end_date on or after 2026-12-09/,
+    );
+    expect(await callError("get_vo2max", { start_date: "2026-01-01" })).toContain(
+      "start_date 2026-01-01 to end_date 2026-12-07 (today, as end_date was not given) covers 341 days",
+    );
+  });
+
+  it("reports on the current week when week_start is not given", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+    stubNoData();
+    expect((await callJson("get_weekly_report", {}))["week"]).toEqual({ start: TODAY, end: "2026-12-13" });
+  });
+
+  it("charts the last 7 days when no dates are given", async () => {
+    freezeMadridEvening();
+    stubNoData();
+    const result = await (await connect()).callTool({ name: "show_hr_zones_chart", arguments: {} });
+    expect(result.structuredContent).toMatchObject({ start_date: "2026-12-01", end_date: TODAY });
+  });
+});
+
 describe("errors that tell the model what to do next", () => {
   it.each([403, 404])("points to list_activities when Garmin answers %i for an activity", async (status) => {
     stubGarmin(() => new Response("{}", { status }));
@@ -99,6 +149,7 @@ describe("data freshness", () => {
       uploadedAt,
     );
     expect(await callJson("get_sleep", { start_date: "2026-12-04", end_date: "2026-12-05" })).toEqual({
+      range: { start: "2026-12-04", end: "2026-12-05" },
       missing_dates: ["2026-12-04", "2026-12-05"],
       days: [],
     });
@@ -108,7 +159,7 @@ describe("data freshness", () => {
     freezeMadridEvening();
     stubDailyData(syncedToday);
     const list = await callJson("list_activities", { start_date: YESTERDAY, end_date: TODAY });
-    expect(list).toEqual({ watch_data_through: uploadedAt, activities: [] });
+    expect(list).toEqual({ range: { start: YESTERDAY, end: TODAY }, watch_data_through: uploadedAt, activities: [] });
   });
 });
 
