@@ -36,6 +36,16 @@ export const dateRange = z.object({
     .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to today`),
 });
 
+export const pastRange = dateRange.extend({
+  end_date: isoDate
+    .refine(
+      (date) => date <= localToday(),
+      `end_date cannot be after today (${TIME_ZONE}); this tool covers only days that have happened, so leave end_date out to end today`,
+    )
+    .optional()
+    .describe(`Last day, inclusive, YYYY-MM-DD in ${TIME_ZONE}, not after today; defaults to today`),
+});
+
 export const detailLevel = z
   .enum(["summary", "full"])
   .default("summary")

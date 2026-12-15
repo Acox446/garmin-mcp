@@ -2,10 +2,10 @@ import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@model
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import type { ChartData, HrvChart, HrZonesChart } from "./chart-types.js";
 import type { GarminData } from "./data.js";
-import { eachDate, localDateOfGarminGmt, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
+import { eachDate, localDateOfGarminGmt, mondayOf, type DateRange } from "./dates.js";
 import type { HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { dailyLoadReport } from "./insights.js";
-import { dateRange, READ_ONLY, toRange } from "./tools.js";
+import { pastRange, READ_ONLY, toRange } from "./tools.js";
 import { round } from "./units.js";
 import { hrvDays, hrvFetchRange, totalZoneSeconds } from "./views.js";
 
@@ -54,11 +54,6 @@ function chartResult(chart: ChartData): CallToolResult {
 }
 
 const CHART_RANGE = "Defaults to the last 7 days; at most 92, ending today at the latest.";
-
-const pastRange = dateRange.refine(
-  ({ end_date }) => end_date === undefined || end_date <= localToday(),
-  `end_date cannot be after today (${TIME_ZONE}); charts show only days that have happened, so leave end_date out to end today`,
-);
 
 export function registerChartTools(server: McpServer, data: GarminData, html: string): void {
   registerAppResource(

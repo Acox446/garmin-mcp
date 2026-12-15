@@ -4,7 +4,7 @@ import { compareActivities, similarActivities } from "./activity-comparison.js";
 import type { GarminData } from "./data.js";
 import { TIME_ZONE } from "./dates.js";
 import { previousPeriod, periodComparison, readPeriods, recentHistoryStart } from "./periods.js";
-import { dateRange, detailLevel, isoDate, json, READ_ONLY, toRange } from "./tools.js";
+import { detailLevel, isoDate, json, pastRange, READ_ONLY, toRange } from "./tools.js";
 import { trend, trendMetric } from "./trend.js";
 
 const TREND_DEFAULT_DAYS = 28;
@@ -15,8 +15,8 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Compare periods",
       description:
-        "Call when the user asks whether a stretch of days was better or worse than the one before (this week against last week, this block against the last). Returns both periods; training totals (sessions, hours, load, runs, running km, low, moderate and high intensity minutes) and daily averages (sleep hours and score, resting HR, HRV, stress, steps, Body Battery max), each as current, previous, change and change_pct; per sport, sessions, hours and load; notes. Defaults to the last 7 days against the 7 before; at most 92 days.",
-      inputSchema: dateRange.extend({
+        "Call when the user asks whether a stretch of days was better or worse than the one before (this week against last). Returns training totals (sessions, hours, load, runs, running km, low/moderate/high intensity minutes) and daily averages (sleep hours and score, resting HR, HRV, stress, steps, Body Battery max) as current, previous, change and change_pct; per-sport sessions, hours and load; notes. Defaults to the last 7 days against the 7 before; at most 92, not past today. For this week so far against those days last week, pass start_date (this Monday) and previous_start_date (last Monday).",
+      inputSchema: pastRange.extend({
         previous_start_date: isoDate
           .optional()
           .describe(
@@ -47,7 +47,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
         start_date: isoDate
           .optional()
           .describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to ${String(TREND_DEFAULT_DAYS - 1)} days before end_date`),
-        end_date: dateRange.shape.end_date,
+        end_date: pastRange.shape.end_date,
         detail: detailLevel,
       }),
       annotations: READ_ONLY,

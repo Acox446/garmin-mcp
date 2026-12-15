@@ -294,10 +294,10 @@ describe("get_trend", () => {
       ],
       days: [{ calendarDate: "2026-07-01", includesWellnessData: true }],
     });
-    expect(await callJson("get_trend", { metric: "training_load", start_date: "2026-12-01", end_date: "2026-12-10", detail: "full" })).toEqual({
+    expect(await callJson("get_trend", { metric: "training_load", start_date: "2026-12-01", detail: "full" })).toEqual({
       metric: "training_load",
       unit: "Garmin training load",
-      range: { start: "2026-12-01", end: "2026-12-10" },
+      range: { start: "2026-12-01", end: TODAY },
       days_with_data: 7,
       mean: 25.7,
       total: 180,
@@ -305,7 +305,7 @@ describe("get_trend", () => {
       max: { value: 150, date: "2026-12-02" },
       latest: { value: 30, date: TODAY },
       slope_per_week: -52.5,
-      previous: { range: { start: "2026-11-21", end: "2026-11-30" }, days_with_data: 10, mean: 0 },
+      previous: { range: { start: "2026-11-24", end: "2026-11-30" }, days_with_data: 7, mean: 0 },
       change: 25.7,
       change_pct: null,
       notes: ["Today is not over, so today's training_load is partial."],
@@ -607,5 +607,41 @@ describe("days before the first day with Garmin data", () => {
       "Garmin data starts on 2026-11-27, so it covers 0 of the previous period's 7 days; its totals are not like-for-like.",
       "Garmin has no data at all for the previous period (2026-11-15 to 2026-11-21).",
     ]);
+  });
+});
+
+describe("ranges that run past today", () => {
+  const AFTER_TODAY =
+    "end_date cannot be after today (Europe/Madrid); this tool covers only days that have happened, so leave end_date out to end today";
+
+  it("are refused by the comparison and trend tools with the chart tools' message", async () => {
+    freezeMadridEvening();
+    stubAccount({});
+    for (const [name, args] of [
+      ["compare_periods", { start_date: TODAY, end_date: "2026-12-13" }],
+      ["get_trend", { metric: "steps", end_date: "2026-12-08" }],
+      ["show_hr_zones_chart", { end_date: "2026-12-08" }],
+    ] as const) {
+      expect(await callError(name, args)).toContain(AFTER_TODAY);
+    }
+  });
+
+  it("leave this week so far comparable with the same days of last week", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T20:00:00Z"));
+    stubAccount({
+      activities: [
+        activity(1, "2026-12-08", "running", { duration: 3600, activityTrainingLoad: 90 }),
+        activity(2, "2026-12-01", "running", { duration: 2700, activityTrainingLoad: 60 }),
+        activity(3, "2026-12-03", "running", { duration: 5400, activityTrainingLoad: 200 }),
+      ],
+    });
+    const answer = await callJson("compare_periods", { start_date: TODAY, previous_start_date: "2026-11-30" });
+    expect(answer["period"]).toEqual({ start: TODAY, end: "2026-12-09", days: 3 });
+    expect(answer["previous"]).toEqual({ start: "2026-11-30", end: "2026-12-02", days: 3 });
+    expect(answer["training"]).toMatchObject({
+      sessions: { current: 1, previous: 1, change: 0, change_pct: 0 },
+      load: { current: 90, previous: 60, change: 30, change_pct: 50 },
+    });
   });
 });
