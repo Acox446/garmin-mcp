@@ -1,4 +1,5 @@
 import type { GarminData } from "./data.js";
+import { addDays, localToday, type DateRange } from "./dates.js";
 import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import { round } from "./units.js";
@@ -70,5 +71,84 @@ export async function compareActivities(data: GarminData, ids: number[]) {
   return {
     activities: compared.map(({ summary, analysis }) => ({ ...activityListItem(summary), ...analysisFields(analysis) })),
     differences_from_first: differencesFromFirst(compared),
+  };
+}
+
+const SIMILAR_TOLERANCE = 0.2;
+const MIN_SIMILAR_DISTANCE_M = 500;
+const MAX_MATCHES = 20;
+
+type Bounds = { min: number; max: number };
+
+function toleranceAround(value: number): Bounds {
+  return { min: value * (1 - SIMILAR_TOLERANCE), max: value * (1 + SIMILAR_TOLERANCE) };
+}
+
+function within(value: number | null | undefined, { min, max }: Bounds): boolean {
+  return typeof value === "number" && value >= min && value <= max;
+}
+
+function similarityRule(reference: SummarizedActivity) {
+  const distance = reference.distance ?? 0;
+  if (distance >= MIN_SIMILAR_DISTANCE_M) {
+    const bounds = toleranceAround(distance);
+    return {
+      bounds: { distance_km: { min: round(bounds.min / 1000, 2), max: round(bounds.max / 1000, 2) } },
+      isSimilar: (activity: SummarizedActivity) => within(activity.distance, bounds),
+    };
+  }
+  const bounds = toleranceAround(reference.duration ?? 0);
+  return {
+    bounds: { duration_s: { min: round(bounds.min), max: round(bounds.max) } },
+    isSimilar: (activity: SummarizedActivity) => within(activity.duration, bounds),
+  };
+}
+
+function paceRank(reference: SummarizedActivity, matches: SummarizedActivity[]) {
+  const pace = activityPaceSeconds(reference);
+  if (pace === null) return {};
+  const otherPaces = matches.map(activityPaceSeconds).filter((other) => other !== null);
+  return { pace_rank: { rank: 1 + otherPaces.filter((other) => other < pace).length, of: 1 + otherPaces.length } };
+}
+
+function newestFirst(a: SummarizedActivity, b: SummarizedActivity): number {
+  return b.startTimeGMT.localeCompare(a.startTimeGMT);
+}
+
+function matchView(data: GarminData, activity: SummarizedActivity) {
+  const { id, date, duration, distance_km, avg_pace, avg_hr, training_load } = activityListItem(activity);
+  const analysis = data.cachedActivityFile(activity.activityId)?.analysis;
+  return {
+    id,
+    date,
+    duration,
+    distance_km,
+    avg_pace,
+    avg_hr,
+    training_load,
+    ...(analysis ? { efficiency_factor: analysis.efficiency_factor } : {}),
+  };
+}
+
+function searchWindow(days: number): DateRange {
+  const today = localToday();
+  return { start: addDays(today, -(days - 1)), end: today };
+}
+
+export async function similarActivities(data: GarminData, id: number, days: number) {
+  const window = searchWindow(days);
+  const activities = await data.activities(window);
+  const reference = activities.find((activity) => activity.activityId === id) ?? (await data.activity(id)).summary;
+  const type = reference.activityType.typeKey;
+  const { bounds, isSimilar } = similarityRule(reference);
+  const matches = activities
+    .filter((activity) => activity.activityId !== id && activity.activityType.typeKey === type && isSimilar(activity))
+    .sort(newestFirst);
+  return {
+    reference: activityListItem(reference),
+    criteria: { type, ...bounds, window },
+    matches_total: matches.length,
+    matches: matches.slice(0, MAX_MATCHES).map((activity) => matchView(data, activity)),
+    ...paceRank(reference, matches),
   };
 }

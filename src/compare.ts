@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { compareActivities } from "./activity-comparison.js";
+import { compareActivities, similarActivities } from "./activity-comparison.js";
 import type { GarminData } from "./data.js";
 import { TIME_ZONE } from "./dates.js";
 import { previousPeriod, periodComparison, readPeriod } from "./periods.js";
@@ -73,5 +73,20 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
       annotations: READ_ONLY,
     },
     async ({ ids }) => json(await compareActivities(data, ids)),
+  );
+
+  server.registerTool(
+    "find_similar_activities",
+    {
+      title: "Find similar activities",
+      description:
+        "Call to set one activity against comparable ones (was that my fastest 10k-ish run?). Similar means the same type and a distance within ±20%, or a duration within ±20% when the activity covers under 500 m. Returns the reference activity, the criteria used, matches_total, up to 20 matches newest first with id, date, duration, distance, pace, average HR and training load (plus efficiency factor when the file is already analysed), and for paced sports pace_rank (1 = fastest) among the reference and all matches. Defaults to the last 180 days.",
+      inputSchema: z.object({
+        id: z.number().int().positive().describe("Garmin activity ID from list_activities"),
+        days: z.number().int().min(14).max(365).default(180).describe("How many days back from today to search, 14 to 365; defaults to 180"),
+      }),
+      annotations: READ_ONLY,
+    },
+    async ({ id, days }) => json(await similarActivities(data, id, days)),
   );
 }

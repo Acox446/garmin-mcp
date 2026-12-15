@@ -1,7 +1,7 @@
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runFile, steadyRun } from "./fit-files.js";
-import { callError, callJson, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { callError, callJson, connect, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -404,5 +404,110 @@ describe("compare_activities", () => {
     ]);
     expect(requests).toHaveLength(8);
     expect(new Set(requests).size).toBe(8);
+  });
+});
+
+describe("find_similar_activities", () => {
+  const reference = activity(100, "2026-12-06", "running", { distance: 10_000, duration: 2830, averageSpeed: 1000 / 283 });
+
+  function run(activityId: number, date: string, distance: number, paceSeconds = 300) {
+    return activity(activityId, date, "running", { distance, duration: (distance / 1000) * paceSeconds, averageSpeed: 1000 / paceSeconds });
+  }
+
+  function ids(answer: Record<string, unknown>): unknown[] {
+    return (answer["matches"] as Record<string, unknown>[]).map((match) => match["id"]);
+  }
+
+  it("matches the same type within 20% of the distance, newest first, leaving the reference out", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({
+      activities: [
+        reference,
+        run(1, "2026-11-01", 8000),
+        run(2, "2026-11-03", 12_000),
+        run(3, "2026-11-05", 7900),
+        run(4, "2026-11-07", 12_100),
+        activity(5, "2026-11-09", "cycling", { distance: 10_000 }),
+      ],
+    });
+    const answer = await callJson("find_similar_activities", { id: 100 });
+    expect(answer["reference"]).toMatchObject({ id: 100, distance_km: 10 });
+    expect(answer["criteria"]).toEqual({
+      type: "running",
+      distance_km: { min: 8, max: 12 },
+      window: { start: "2026-06-11", end: TODAY },
+    });
+    expect(answer["matches_total"]).toBe(2);
+    expect((answer["matches"] as unknown[])[0]).toEqual({
+      id: 2,
+      date: "2026-11-03",
+      duration: "1:00:00",
+      distance_km: 12,
+      avg_pace: "5:00/km",
+      avg_hr: null,
+      training_load: null,
+    });
+    expect(ids(answer)).toEqual([2, 1]);
+    expect(requests.every((request) => request.startsWith("/activitylist-service"))).toBe(true);
+    expect(new Set(requests).size).toBe(requests.length);
+  });
+
+  it("matches on duration within 20% when the activity covers under 500 m", async () => {
+    freezeMadridEvening();
+    const strength = (activityId: number, date: string, duration: number) =>
+      activity(activityId, date, "strength_training", { duration, distance: 0 });
+    stubAccount({
+      activities: [
+        strength(200, "2026-12-05", 2700),
+        strength(1, "2026-11-01", 2160),
+        strength(2, "2026-11-02", 3240),
+        strength(3, "2026-11-03", 3300),
+      ],
+    });
+    const answer = await callJson("find_similar_activities", { id: 200, days: 60 });
+    expect(answer["criteria"]).toEqual({
+      type: "strength_training",
+      duration_s: { min: 2160, max: 3240 },
+      window: { start: "2026-10-09", end: TODAY },
+    });
+    expect(ids(answer)).toEqual([2, 1]);
+    expect(answer).not.toHaveProperty("pace_rank");
+  });
+
+  it("returns at most 20 matches but counts and ranks pace among all of them", async () => {
+    freezeMadridEvening();
+    const others = Array.from({ length: 25 }, (_, index) =>
+      run(index + 1, `2026-11-${String(index + 1).padStart(2, "0")}`, 10_000, 280 + index),
+    );
+    stubAccount({ activities: [reference, ...others] });
+    const answer = await callJson("find_similar_activities", { id: 100 });
+    expect(answer["matches_total"]).toBe(25);
+    expect(ids(answer)).toEqual(Array.from({ length: 20 }, (_, index) => 25 - index));
+    expect(answer["pace_rank"]).toEqual({ rank: 4, of: 26 });
+  });
+
+  it("adds the efficiency factor of matches whose file is already analysed, without downloading any file", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({
+      activities: [reference, run(1, "2026-11-01", 10_000), run(2, "2026-11-02", 10_000)],
+      files: new Map([[1, runFile(steadyRun(30, 150, 150))]]),
+    });
+    const client = await connect();
+    await client.callTool({ name: "get_activity_laps", arguments: { id: 1 } });
+    const downloads = requests.filter((request) => request.startsWith("/download-service")).length;
+    const result = await client.callTool({ name: "find_similar_activities", arguments: { id: 100 } });
+    const [content] = result.content as { text: string }[];
+    const matches = (JSON.parse(content?.text ?? "{}") as { matches: Record<string, unknown>[] }).matches;
+    expect(matches.map((match) => match["efficiency_factor"])).toEqual([undefined, 1.2]);
+    expect(requests.filter((request) => request.startsWith("/download-service"))).toHaveLength(downloads);
+  });
+
+  it("finds a reference from before the window", async () => {
+    freezeMadridEvening();
+    const old = activity(300, "2026-01-10", "running", { distance: 10_000 });
+    stubAccount({ activities: [old, run(1, "2026-11-20", 10_000), run(2, "2026-11-01", 10_000)] });
+    const answer = await callJson("find_similar_activities", { id: 300, days: 30 });
+    expect(answer["reference"]).toMatchObject({ id: 300, date: "2026-01-10" });
+    expect(ids(answer)).toEqual([1]);
   });
 });
