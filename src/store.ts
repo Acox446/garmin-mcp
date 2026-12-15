@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { addDays, eachDate, localDateOfGarminGmt, localMidnight, type DateRange } from "./dates.js";
 import type { Db } from "./db.js";
 import type { Lap, ParsedActivityFile, RunAnalysis } from "./fit.js";
@@ -39,6 +39,16 @@ export const REUSE_FETCH_MS = 60_000;
 function isFreshFetch(fetchedAt: number | undefined, now: number): boolean {
   return fetchedAt !== undefined && fetchedAt <= now && now - fetchedAt < REUSE_FETCH_MS;
 }
+
+const LAST_SYNC_RUN = "last_sync_run";
+
+const syncRunSchema = z.object({
+  startedAt: z.number(),
+  finishedAt: z.number().nullable(),
+  failures: z.number(),
+  error: z.string().nullable(),
+});
+export type SyncRun = z.infer<typeof syncRunSchema>;
 
 type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
 
@@ -178,5 +188,14 @@ export class Store {
     this.db
       .prepare("INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
       .run(key, value);
+  }
+
+  lastSyncRun(): SyncRun | undefined {
+    const value = this.state(LAST_SYNC_RUN);
+    return value === undefined ? undefined : syncRunSchema.parse(JSON.parse(value));
+  }
+
+  recordSyncRun(run: SyncRun): void {
+    this.setState(LAST_SYNC_RUN, JSON.stringify(run));
   }
 }
