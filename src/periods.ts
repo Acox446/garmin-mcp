@@ -3,6 +3,7 @@ import { mean, present, sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
+import { historyStart, lookback } from "./insights.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
 import { isRun } from "./reports.js";
 import { round } from "./units.js";
@@ -14,6 +15,11 @@ type PeriodReadings = {
   days: DailySummary[];
   hrv: HrvSummary[];
 };
+
+export async function recentHistoryStart(data: GarminData, asOf: string): Promise<string | null> {
+  const start = await historyStart(data, asOf);
+  return start === lookback(asOf).start ? null : start;
+}
 
 export function periodBefore({ start, end }: DateRange): DateRange {
   return { start: addDays(start, -dayCount({ start, end })), end: addDays(start, -1) };
@@ -136,22 +142,37 @@ function noDataNote(name: string, { start, end }: DateRange): string {
 const UNFINISHED_TODAY_NOTE =
   "Today is not over: today's training totals are partial, and the steps, stress and Body Battery averages leave today out.";
 
-function periodNotes(current: DateRange, previous: DateRange, now: PeriodReadings, before: PeriodReadings): string[] {
+function historyNote(name: string, period: DateRange, start: string | null): string[] {
+  if (start === null || start <= period.start) return [];
+  const today = localToday();
+  const lastDay = period.end < today ? period.end : today;
+  const covered = start > lastDay ? 0 : dayCount({ start, end: lastDay });
+  return [
+    `Garmin data starts on ${start}, so it covers ${String(covered)} of the ${name} period's ${String(dayCount(period))} days; its totals are not like-for-like.`,
+  ];
+}
+
+type Periods = { current: DateRange; previous: DateRange; historyStart: string | null };
+
+function periodNotes({ current, previous, historyStart }: Periods, now: PeriodReadings, before: PeriodReadings): string[] {
   const today = localToday();
   return [
     ...(current.start <= today && today <= current.end ? [UNFINISHED_TODAY_NOTE] : []),
+    ...historyNote("current", current, historyStart),
+    ...historyNote("previous", previous, historyStart),
     ...(hasNoData(now) ? [noDataNote("current", current)] : []),
     ...(hasNoData(before) ? [noDataNote("previous", previous)] : []),
   ];
 }
 
-export function periodComparison(current: DateRange, previous: DateRange, now: PeriodReadings, before: PeriodReadings) {
+export function periodComparison(periods: Periods, now: PeriodReadings, before: PeriodReadings) {
+  const { current, previous } = periods;
   return {
     period: { ...current, days: dayCount(current) },
     previous: { ...previous, days: dayCount(previous) },
     training: trainingComparison(now.activities, before.activities),
     daily_averages: dailyAveragesComparison(now, before),
     by_sport: sportComparison(now.activities, before.activities),
-    notes: periodNotes(current, previous, now, before),
+    notes: periodNotes(periods, now, before),
   };
 }

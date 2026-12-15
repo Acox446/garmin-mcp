@@ -16,11 +16,11 @@ import { restingHr } from "./metrics.js";
 
 const LOOKBACK_DAYS = 180;
 
-function lookback(asOf: string): DateRange {
+export function lookback(asOf: string): DateRange {
   return { start: addDays(asOf, -(LOOKBACK_DAYS - 1)), end: asOf };
 }
 
-async function historyStart(data: GarminData, asOf: string): Promise<string> {
+export async function historyStart(data: GarminData, asOf: string): Promise<string> {
   const days = await data.daily("daily_summary", lookback(asOf));
   return days.find((day) => day.includesWellnessData)?.calendarDate ?? asOf;
 }

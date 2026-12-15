@@ -165,7 +165,7 @@ describe("compare_periods", () => {
 
   it("says when the current period includes today and when a period has no data", async () => {
     freezeMadridEvening();
-    stubAccount({ days: [{ calendarDate: TODAY }] });
+    stubAccount({ days: [{ calendarDate: "2026-06-15", includesWellnessData: true }, { calendarDate: TODAY }] });
     expect((await callJson("compare_periods", {}))["notes"]).toEqual([
       "Today is not over: today's training totals are partial, and the steps, stress and Body Battery averages leave today out.",
       "Garmin has no data at all for the previous period (2026-11-24 to 2026-11-30).",
@@ -197,14 +197,23 @@ describe("compare_periods", () => {
     const requests = stubAccount(account);
     await callJson("compare_periods", {});
     expect(requests).toEqual([
+      ...[
+        ["2026-06-11", "2026-07-08"],
+        ["2026-07-09", "2026-08-05"],
+        ["2026-08-06", "2026-09-02"],
+        ["2026-09-03", "2026-09-30"],
+        ["2026-10-01", "2026-10-28"],
+        ["2026-10-29", "2026-11-25"],
+        ["2026-11-26", "2026-12-07"],
+      ].map(([start = "", end = ""]) => `/usersummary-service/v2/dailysummaries?startDate=${start}&endDate=${end}`),
       "/activitylist-service/activities/search/activities?start=0&limit=99&startDate=2026-11-23&endDate=2026-12-08&sortOrder=asc",
       "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-11-24&endDate=2026-12-07",
-      "/usersummary-service/v2/dailysummaries?startDate=2026-11-24&endDate=2026-12-07",
       "/hrv-service/hrv/daily/2026-11-24/2026-12-07",
     ]);
     requests.length = 0;
     await callJson("compare_periods", { start_date: "2026-12-04", previous_start_date: "2026-11-01" });
-    expect(requests).toHaveLength(8);
+    expect(requests.filter((request) => !request.startsWith("/usersummary-service"))).toHaveLength(6);
+    expect(new Set(requests).size).toBe(requests.length);
   });
 });
 
@@ -270,6 +279,7 @@ describe("get_trend", () => {
         activity(2, "2026-12-02", "cycling", { activityTrainingLoad: 50 }),
         activity(3, TODAY, "running", { activityTrainingLoad: 30 }),
       ],
+      days: [{ calendarDate: "2026-07-01", includesWellnessData: true }],
     });
     expect(await callJson("get_trend", { metric: "training_load", start_date: "2026-12-01", end_date: "2026-12-10", detail: "full" })).toEqual({
       metric: "training_load",
@@ -297,6 +307,7 @@ describe("get_trend", () => {
         activity(1, "2026-12-02", "trail_running", { distance: 12_340 }),
         activity(2, "2026-12-03", "cycling", { distance: 40_000 }),
       ],
+      days: [{ calendarDate: "2026-07-01", includesWellnessData: true }],
     });
     expect(await callJson("get_trend", { metric: "running_km", start_date: "2026-12-01" })).toMatchObject({ total: 12.34 });
   });
@@ -510,5 +521,78 @@ describe("find_similar_activities", () => {
     const answer = await callJson("find_similar_activities", { id: 300, days: 30 });
     expect(answer["reference"]).toMatchObject({ id: 300, date: "2026-01-10" });
     expect(ids(answer)).toEqual([1]);
+  });
+});
+
+describe("days before the first day with Garmin data", () => {
+  function wellnessFrom(start: string, end: string = TODAY) {
+    const days = [];
+    for (let day = new Date(`${start}T00:00:00Z`); day <= new Date(`${end}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1)) {
+      days.push({ calendarDate: day.toISOString().slice(0, 10), includesWellnessData: true });
+    }
+    return days;
+  }
+
+  it("leave a daily total's series, so the mean and slope cover only real days and an earlier previous period has no mean", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      days: wellnessFrom("2026-12-01"),
+      activities: [
+        activity(1, "2026-12-02", "running", { activityTrainingLoad: 70 }),
+        activity(2, "2026-12-04", "running", { activityTrainingLoad: 35 }),
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "training_load", start_date: "2026-11-28" })).toEqual({
+      metric: "training_load",
+      unit: "Garmin training load",
+      range: { start: "2026-11-28", end: TODAY },
+      days_with_data: 7,
+      mean: 15,
+      total: 105,
+      min: { value: 0, date: "2026-12-01" },
+      max: { value: 70, date: "2026-12-02" },
+      latest: { value: 0, date: TODAY },
+      slope_per_week: -35,
+      previous: { range: { start: "2026-11-18", end: "2026-11-27" }, days_with_data: 0, mean: null },
+      change: null,
+      change_pct: null,
+      notes: [
+        "Today is not over, so today's training_load is partial.",
+        "Garmin data starts on 2026-12-01, so days before it are not counted: 7 of 10 days in range and 0 of 10 days in the previous period.",
+      ],
+    });
+  });
+
+  it("change nothing when data reaches back past the whole lookback", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      days: [{ calendarDate: "2026-06-11", includesWellnessData: true }],
+      activities: [activity(1, "2026-10-20", "running", { activityTrainingLoad: 56 })],
+    });
+    expect(await callJson("get_trend", { metric: "training_load" })).toMatchObject({
+      days_with_data: 28,
+      mean: 0,
+      previous: { days_with_data: 28, mean: 2 },
+      notes: ["Today is not over, so today's training_load is partial."],
+    });
+    expect((await callJson("compare_periods", { previous_start_date: "2026-05-01" }))["notes"]).toEqual([
+      "Today is not over: today's training totals are partial, and the steps, stress and Body Battery averages leave today out.",
+      "Garmin has no data at all for the current period (2026-12-01 to 2026-12-07).",
+      "Garmin has no data at all for the previous period (2026-05-01 to 2026-05-07).",
+    ]);
+  });
+
+  it("are named in compare_periods for a period that starts before them", async () => {
+    freezeMadridEvening();
+    stubAccount({ days: wellnessFrom("2026-11-27") });
+    expect((await callJson("compare_periods", {}))["notes"]).toEqual([
+      "Today is not over: today's training totals are partial, and the steps, stress and Body Battery averages leave today out.",
+      "Garmin data starts on 2026-11-27, so it covers 4 of the previous period's 7 days; its totals are not like-for-like.",
+    ]);
+    expect((await callJson("compare_periods", { end_date: "2026-11-28" }))["notes"]).toEqual([
+      "Garmin data starts on 2026-11-27, so it covers 2 of the current period's 7 days; its totals are not like-for-like.",
+      "Garmin data starts on 2026-11-27, so it covers 0 of the previous period's 7 days; its totals are not like-for-like.",
+      "Garmin has no data at all for the previous period (2026-11-15 to 2026-11-21).",
+    ]);
   });
 });

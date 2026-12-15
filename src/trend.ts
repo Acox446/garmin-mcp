@@ -3,10 +3,10 @@ import { comparison } from "./analytics/change.js";
 import { MIN_SLOPE_POINTS, seriesSummary, type DatedValue } from "./analytics/series.js";
 import { sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
+import { dayCount, eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
-import { periodBefore } from "./periods.js";
+import { periodBefore, recentHistoryStart } from "./periods.js";
 import { isRun } from "./reports.js";
 import type { detailLevel } from "./tools.js";
 import { mapPresent, round } from "./units.js";
@@ -165,17 +165,31 @@ function trendNotes(metric: TrendMetricName, range: DateRange, points: DatedValu
   return notes;
 }
 
+type CountedDays = { range: DateRange; counted: number };
+
+function historyNote(start: string | null, current: CountedDays, previous: CountedDays): string[] {
+  if (start === null || start <= previous.range.start) return [];
+  const counted = ({ range, counted }: CountedDays) => `${String(counted)} of ${String(dayCount(range))} days`;
+  return [
+    `Garmin data starts on ${start}, so days before it are not counted: ${counted(current)} in range and ${counted(previous)} in the previous period.`,
+  ];
+}
+
 export async function trend(
   data: GarminData,
   metric: TrendMetricName,
   range: DateRange,
   detail: z.infer<typeof detailLevel>,
 ) {
-  const { unit, decimals, dailyTotal, unfinishedToday, read } = TREND_METRICS[metric];
+  const { unit, decimals, dailyTotal, unfinishedToday, read: readPoints } = TREND_METRICS[metric];
   const previous = periodBefore(range);
   const today = localToday();
-  const points = (await read(data, { start: previous.start, end: range.end })).filter(
-    ({ date }) => unfinishedToday !== "excluded" || date !== today,
+  const [read, historyStart] = await Promise.all([
+    readPoints(data, { start: previous.start, end: range.end }),
+    dailyTotal ? recentHistoryStart(data, range.end) : null,
+  ]);
+  const points = read.filter(
+    ({ date }) => (unfinishedToday !== "excluded" || date !== today) && (historyStart === null || date >= historyStart),
   );
   const current = points.filter(({ date }) => within(range, date));
   const now = seriesSummary(current);
@@ -197,7 +211,10 @@ export async function trend(
     previous: { range: previous, days_with_data: before.days_with_data, mean: mapPresent(before.mean, rounded) },
     change,
     change_pct,
-    notes: trendNotes(metric, range, current),
+    notes: [
+      ...trendNotes(metric, range, current),
+      ...historyNote(historyStart, { range, counted: now.days_with_data }, { range: previous, counted: before.days_with_data }),
+    ],
     ...(detail === "full" ? { values: current.map(({ date, value }) => ({ date, value: rounded(value) })) } : {}),
   };
 }
