@@ -197,12 +197,27 @@ describe("compare_periods", () => {
     expect(answer["training"]).toMatchObject({ load: { current: 80, previous: 80 } });
   });
 
-  it("refuses a previous period that overlaps the current one, naming the overlap and what to pass", async () => {
+  it("refuses a previous period that overlaps the current one, saying what to pass", async () => {
     freezeMadridEvening();
     stubAccount(account);
     expect(await callError("compare_periods", { previous_start_date: "2026-11-28" })).toBe(
-      "previous_start_date 2026-11-28 gives a previous period of 2026-11-28 to 2026-12-04, which overlaps the current period 2026-12-01 to 2026-12-07 on 2026-12-01 to 2026-12-04. Pass a previous_start_date on or before 2026-11-24, or leave it out to compare with 2026-11-24 to 2026-11-30.",
+      "previous_start_date 2026-11-28 gives a previous period of 2026-11-28 to 2026-12-04, which does not end before the current period 2026-12-01 to 2026-12-07 starts. Pass a previous_start_date on or before 2026-11-24, or leave it out to compare with 2026-11-24 to 2026-11-30.",
     );
+  });
+
+  it("refuses a previous period after the current one, saying what to pass", async () => {
+    freezeMadridEvening();
+    stubAccount(account);
+    expect(await callError("compare_periods", { previous_start_date: "2026-12-09" })).toBe(
+      "previous_start_date 2026-12-09 gives a previous period of 2026-12-09 to 2026-12-15, which does not end before the current period 2026-12-01 to 2026-12-07 starts. Pass a previous_start_date on or before 2026-11-24, or leave it out to compare with 2026-11-24 to 2026-11-30.",
+    );
+  });
+
+  it("accepts a previous period that ends the day before the current one starts", async () => {
+    freezeMadridEvening();
+    stubAccount(account);
+    const answer = await callJson("compare_periods", { start_date: "2026-12-04", previous_start_date: "2026-11-30" });
+    expect(answer["previous"]).toEqual({ start: "2026-11-30", end: "2026-12-03", days: 4 });
   });
 
   it("asks Garmin for each kind of data once across two adjacent periods, and once per period otherwise", async () => {

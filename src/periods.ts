@@ -30,11 +30,9 @@ export function previousPeriod(current: DateRange, previousStart: string | undef
   const before = periodBefore(current);
   if (previousStart === undefined) return before;
   const previous = { start: previousStart, end: addDays(previousStart, dayCount(current) - 1) };
-  if (previous.start <= current.end && previous.end >= current.start) {
-    const overlapStart = previous.start > current.start ? previous.start : current.start;
-    const overlapEnd = previous.end < current.end ? previous.end : current.end;
+  if (previous.end >= current.start) {
     throw new Error(
-      `previous_start_date ${previousStart} gives a previous period of ${previous.start} to ${previous.end}, which overlaps the current period ${current.start} to ${current.end} on ${overlapStart} to ${overlapEnd}. Pass a previous_start_date on or before ${before.start}, or leave it out to compare with ${before.start} to ${before.end}.`,
+      `previous_start_date ${previousStart} gives a previous period of ${previous.start} to ${previous.end}, which does not end before the current period ${current.start} to ${current.end} starts. Pass a previous_start_date on or before ${before.start}, or leave it out to compare with ${before.start} to ${before.end}.`,
     );
   }
   return previous;

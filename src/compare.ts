@@ -21,7 +21,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
         previous_start_date: isoDate
           .optional()
           .describe(
-            "First day of the period to compare with, YYYY-MM-DD; it has as many days as the current one and must not overlap it; defaults to the days just before start_date",
+            "First day of the period to compare with, YYYY-MM-DD; it has as many days as the current one and must end before start_date; defaults to the days just before start_date",
           ),
       }),
       annotations: READ_ONLY,
