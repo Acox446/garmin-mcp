@@ -485,4 +485,23 @@ describe("get_athlete_context", () => {
       "/usersummary-service/v2/dailysummaries",
     ]);
   });
+
+  it("shares what get_today fetches when both are called at the same time", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
+    const client = await connect();
+    await callJsonOn(client, "get_today");
+    await callJsonOn(client, "get_athlete_context");
+    vi.setSystemTime(Date.now() + 600_000);
+    requests.length = 0;
+    await Promise.all([callJsonOn(client, "get_today"), callJsonOn(client, "get_athlete_context")]);
+    expect(requests.sort()).toEqual([
+      "/activitylist-service/activities/search/activities",
+      "/biometric-service/heartRateZones/v2",
+      `/hrv-service/hrv/daily/${addDays(TODAY, -7)}/${TODAY}`,
+      `/metrics-service/metrics/maxmet/daily/${addDays(TODAY, -7)}/${TODAY}`,
+      "/sleep-service/sleep/dailySleepSummariesByDate",
+      "/usersummary-service/v2/dailysummaries",
+    ]);
+  });
 });

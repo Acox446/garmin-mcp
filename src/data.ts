@@ -31,6 +31,7 @@ function clampToToday(range: DateRange): DateRange | null {
 
 export class GarminData {
   #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
+  readonly #refreshes = new Map<FetchKind, Promise<void>>();
 
   constructor(
     private readonly store: Store,
@@ -158,7 +159,24 @@ export class GarminData {
     }
   }
 
-  async #refresh(
+  #refresh(
+    kind: FetchKind,
+    range: DateRange,
+    force: boolean,
+    fetchRange: (range: DateRange) => Promise<void>,
+  ): Promise<void> {
+    const refresh = (this.#refreshes.get(kind) ?? Promise.resolve()).then(() =>
+      this.#fetchStale(kind, range, force, fetchRange),
+    );
+    const settled = refresh.catch(() => undefined);
+    this.#refreshes.set(kind, settled);
+    void settled.then(() => {
+      if (this.#refreshes.get(kind) === settled) this.#refreshes.delete(kind);
+    });
+    return refresh;
+  }
+
+  async #fetchStale(
     kind: FetchKind,
     range: DateRange,
     force: boolean,
