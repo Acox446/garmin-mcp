@@ -1,7 +1,7 @@
 import { comparison } from "./analytics/change.js";
 import { mean, present, sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { addDays, dayCount, localToday, type DateRange } from "./dates.js";
+import { addDays, dayCount, localDateOfGarminGmt, localToday, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
 import { isRun } from "./reports.js";
@@ -33,7 +33,7 @@ export function previousPeriod(current: DateRange, previousStart: string | undef
   return previous;
 }
 
-export async function readPeriod(data: GarminData, range: DateRange): Promise<PeriodReadings> {
+async function readRange(data: GarminData, range: DateRange): Promise<PeriodReadings> {
   const [activities, sleep, days, hrv] = await Promise.all([
     data.activities(range),
     data.daily("sleep", range),
@@ -41,6 +41,22 @@ export async function readPeriod(data: GarminData, range: DateRange): Promise<Pe
     data.daily("hrv", range),
   ]);
   return { activities, sleep, days, hrv };
+}
+
+function readingsWithin({ activities, sleep, days, hrv }: PeriodReadings, { start, end }: DateRange): PeriodReadings {
+  const inRange = (date: string) => date >= start && date <= end;
+  return {
+    activities: activities.filter((activity) => inRange(localDateOfGarminGmt(activity.startTimeGMT))),
+    sleep: sleep.filter((night) => inRange(night.calendarDate)),
+    days: days.filter((day) => inRange(day.calendarDate)),
+    hrv: hrv.filter((night) => inRange(night.calendarDate)),
+  };
+}
+
+export async function readPeriods(data: GarminData, current: DateRange, previous: DateRange): Promise<[PeriodReadings, PeriodReadings]> {
+  if (addDays(previous.end, 1) !== current.start) return Promise.all([readRange(data, current), readRange(data, previous)]);
+  const both = await readRange(data, { start: previous.start, end: current.end });
+  return [readingsWithin(both, current), readingsWithin(both, previous)];
 }
 
 function trainingTotals(activities: SummarizedActivity[]) {

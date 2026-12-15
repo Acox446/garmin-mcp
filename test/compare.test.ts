@@ -196,12 +196,19 @@ describe("compare_periods", () => {
     );
   });
 
-  it("asks Garmin for each kind of data once per period", async () => {
+  it("asks Garmin for each kind of data once across two adjacent periods, and once per period otherwise", async () => {
     freezeMadridEvening();
     const requests = stubAccount(account);
     await callJson("compare_periods", {});
+    expect(requests).toEqual([
+      "/activitylist-service/activities/search/activities?start=0&limit=99&startDate=2026-11-23&endDate=2026-12-08&sortOrder=asc",
+      "/sleep-service/sleep/dailySleepSummariesByDate?startDate=2026-11-24&endDate=2026-12-07",
+      "/usersummary-service/v2/dailysummaries?startDate=2026-11-24&endDate=2026-12-07",
+      "/hrv-service/hrv/daily/2026-11-24/2026-12-07",
+    ]);
+    requests.length = 0;
+    await callJson("compare_periods", { start_date: "2026-12-04", previous_start_date: "2026-11-01" });
     expect(requests).toHaveLength(8);
-    expect(new Set(requests).size).toBe(8);
   });
 });
 
