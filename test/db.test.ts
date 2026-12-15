@@ -31,8 +31,24 @@ describe("database migrations", () => {
     before.close();
     setSchemaVersion(path, CLIENT_SECRET_EXPIRY_MIGRATION - 1);
 
-    const client = new OAuthStore(openDatabase(path)).client("claude");
+    const migrated = openDatabase(path);
+    const client = new OAuthStore(migrated).client("claude");
+    migrated.close();
     expect(client?.client_secret_expires_at).toBe(0);
     expect(client?.client_secret).toBe("secret");
+  });
+
+  it("refuses a database written by a newer build instead of lowering its schema version", () => {
+    const path = databasePath();
+    const current = openDatabase(path);
+    const version = current.pragma("user_version", { simple: true }) as number;
+    current.close();
+    setSchemaVersion(path, version + 1);
+
+    expect(() => openDatabase(path)).toThrow(/newer/);
+    const untouched = new Database(path);
+    const versionAfter = untouched.pragma("user_version", { simple: true }) as number;
+    untouched.close();
+    expect(versionAfter).toBe(version + 1);
   });
 });
