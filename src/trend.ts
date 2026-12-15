@@ -6,7 +6,8 @@ import type { GarminData } from "./data.js";
 import { dayCount, eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
-import { periodBefore, recentHistoryStart } from "./periods.js";
+import { historyStart } from "./insights.js";
+import { dataStart, periodBefore } from "./periods.js";
 import { isRun } from "./reports.js";
 import type { detailLevel } from "./tools.js";
 import { mapPresent, round } from "./units.js";
@@ -184,12 +185,13 @@ export async function trend(
   const { unit, decimals, dailyTotal, unfinishedToday, read: readPoints } = TREND_METRICS[metric];
   const previous = periodBefore(range);
   const today = localToday();
-  const [read, historyStart] = await Promise.all([
+  const [read, wellnessStart] = await Promise.all([
     readPoints(data, { start: previous.start, end: range.end }),
-    dailyTotal ? recentHistoryStart(data, range.end) : null,
+    dailyTotal ? historyStart(data, range.end) : null,
   ]);
+  const start = mapPresent(wellnessStart, (wellness) => dataStart(data, wellness, range.end));
   const points = read.filter(
-    ({ date }) => (unfinishedToday !== "excluded" || date !== today) && (historyStart === null || date >= historyStart),
+    ({ date }) => (unfinishedToday !== "excluded" || date !== today) && (start === null || date >= start),
   );
   const current = points.filter(({ date }) => within(range, date));
   const now = seriesSummary(current);
@@ -213,7 +215,7 @@ export async function trend(
     change_pct,
     notes: [
       ...trendNotes(metric, range, current),
-      ...historyNote(historyStart, { range, counted: now.days_with_data }, { range: previous, counted: before.days_with_data }),
+      ...historyNote(start, { range, counted: now.days_with_data }, { range: previous, counted: before.days_with_data }),
     ],
     ...(detail === "full" ? { values: current.map(({ date, value }) => ({ date, value: rounded(value) })) } : {}),
   };

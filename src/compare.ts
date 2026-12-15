@@ -3,7 +3,8 @@ import { z } from "zod";
 import { compareActivities, similarActivities } from "./activity-comparison.js";
 import type { GarminData } from "./data.js";
 import { TIME_ZONE } from "./dates.js";
-import { previousPeriod, periodComparison, readPeriods, recentHistoryStart } from "./periods.js";
+import { historyStart } from "./insights.js";
+import { dataStart, previousPeriod, periodComparison, readPeriods } from "./periods.js";
 import { detailLevel, isoDate, json, pastRange, READ_ONLY, toRange } from "./tools.js";
 import { trend, trendMetric } from "./trend.js";
 
@@ -28,9 +29,10 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     async ({ previous_start_date, ...args }) => {
       const current = toRange(args);
       const previous = previousPeriod(current, previous_start_date);
-      const historyStart = await recentHistoryStart(data, current.end);
+      const wellnessStart = await historyStart(data, current.end);
       const [now, before] = await readPeriods(data, current, previous);
-      return json(periodComparison({ current, previous, historyStart }, now, before));
+      const start = dataStart(data, wellnessStart, current.end);
+      return json(periodComparison({ current, previous, historyStart: start }, now, before));
     },
   );
 

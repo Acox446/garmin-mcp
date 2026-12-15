@@ -3,7 +3,7 @@ import { mean, present, sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
-import { historyStart, lookback } from "./insights.js";
+import { lookback } from "./insights.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
 import { isRun } from "./reports.js";
 import { round } from "./units.js";
@@ -16,9 +16,10 @@ type PeriodReadings = {
   hrv: HrvSummary[];
 };
 
-export async function recentHistoryStart(data: GarminData, asOf: string): Promise<string | null> {
-  const start = await historyStart(data, asOf);
-  return start === lookback(asOf).start ? null : start;
+export function dataStart(data: GarminData, wellnessStart: string, asOf: string): string | null {
+  const cached = data.earliestWatchDate();
+  const start = cached !== null && cached < wellnessStart ? cached : wellnessStart;
+  return start <= lookback(asOf).start ? null : start;
 }
 
 export function periodBefore({ start, end }: DateRange): DateRange {

@@ -546,6 +546,48 @@ describe("days before the first day with Garmin data", () => {
     return days;
   }
 
+  it("start with the first activity when there are no wellness summaries", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      activities: [
+        activity(1, "2026-12-01", "running", { distance: 10_000 }),
+        activity(2, "2026-12-03", "running", { distance: 10_000 }),
+        activity(3, "2026-12-05", "running", { distance: 10_000 }),
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "running_km", start_date: "2026-12-01" })).toMatchObject({
+      days_with_data: 7,
+      total: 30,
+      notes: [
+        "Today is not over, so today's running_km is partial.",
+        "Garmin data starts on 2026-12-01, so days before it are not counted: 7 of 7 days in range and 0 of 7 days in the previous period.",
+      ],
+    });
+  });
+
+  it("start with an activity recorded before the first wellness day", async () => {
+    freezeMadridEvening();
+    stubAccount({
+      days: wellnessFrom("2026-12-01"),
+      activities: [
+        activity(1, "2026-11-27", "running", { distance: 5000 }),
+        activity(2, "2026-12-03", "running", { distance: 10_000 }),
+      ],
+    });
+    expect(await callJson("get_trend", { metric: "running_km" })).toMatchObject({
+      days_with_data: 11,
+      mean: 1.36,
+      total: 15,
+      notes: [
+        "Today is not over, so today's running_km is partial.",
+        "Garmin data starts on 2026-11-27, so days before it are not counted: 11 of 28 days in range and 0 of 28 days in the previous period.",
+      ],
+    });
+    expect((await callJson("compare_periods", {}))["notes"]).toContain(
+      "Garmin data starts on 2026-11-27, so it covers 4 of the previous period's 7 days; its totals are not like-for-like.",
+    );
+  });
+
   it("leave a daily total's series, so the mean and slope cover only real days and an earlier previous period has no mean", async () => {
     freezeMadridEvening();
     stubAccount({
