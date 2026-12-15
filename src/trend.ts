@@ -3,7 +3,7 @@ import { comparison } from "./analytics/change.js";
 import { MIN_SLOPE_POINTS, seriesSummary, type DatedValue } from "./analytics/series.js";
 import { sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { eachDate, localDateOfGarminGmt, localToday, type DateRange } from "./dates.js";
+import { eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
 import { periodBefore } from "./periods.js";
@@ -142,10 +142,6 @@ const TREND_METRICS: Record<TrendMetricName, TrendMetric> = {
   },
 };
 
-function within({ start, end }: DateRange): (point: DatedValue) => boolean {
-  return ({ date }) => date >= start && date <= end;
-}
-
 function unfinishedTodayNote(metric: TrendMetricName, range: DateRange, points: DatedValue[]): string[] {
   const today = localToday();
   switch (TREND_METRICS[metric].unfinishedToday) {
@@ -181,9 +177,9 @@ export async function trend(
   const points = (await read(data, { start: previous.start, end: range.end })).filter(
     ({ date }) => unfinishedToday !== "excluded" || date !== today,
   );
-  const current = points.filter(within(range));
+  const current = points.filter(({ date }) => within(range, date));
   const now = seriesSummary(current);
-  const before = seriesSummary(points.filter(within(previous)));
+  const before = seriesSummary(points.filter(({ date }) => within(previous, date)));
   const rounded = (value: number) => round(value, decimals);
   const datedView = (point: DatedValue | null) => mapPresent(point, ({ date, value }) => ({ value: rounded(value), date }));
   const { change, change_pct } = comparison(now.mean, before.mean, decimals);

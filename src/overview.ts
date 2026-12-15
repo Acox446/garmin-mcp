@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { present } from "./analytics/stats.js";
+import { present, sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import { addDays, localToday, TIME_ZONE } from "./dates.js";
 import type {
@@ -118,23 +118,19 @@ type AthleteData = {
   goals: RaceGoal[];
 };
 
-function total(values: number[]): number {
-  return values.reduce((sum, value) => sum + value, 0);
-}
-
 function sportMix(activities: SummarizedActivity[]) {
   const items = activities.map(activityListItem);
-  const totalLoad = total(present(items.map((item) => item.training_load)));
+  const totalLoad = sum(present(items.map((item) => item.training_load)));
   const byType = Map.groupBy(items, (item) => item.type);
   return [...byType]
     .map(([type, sessions]) => {
-      const load = total(present(sessions.map((session) => session.training_load)));
+      const load = sum(present(sessions.map((session) => session.training_load)));
       const distances = present(sessions.map((session) => session.distance_km));
       return {
         type,
         sessions: sessions.length,
-        hours: round(total(present(sessions.map((session) => session.duration_s))) / 3600, 1),
-        distance_km: distances.length === 0 ? null : round(total(distances), 1),
+        hours: round(sum(present(sessions.map((session) => session.duration_s))) / 3600, 1),
+        distance_km: distances.length === 0 ? null : round(sum(distances), 1),
         load: round(load, 1),
         load_pct: totalLoad === 0 ? null : round((load / totalLoad) * 100),
       };

@@ -1,7 +1,7 @@
 import { comparison } from "./analytics/change.js";
 import { mean, present, sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { addDays, dayCount, localDateOfGarminGmt, localToday, type DateRange } from "./dates.js";
+import { addDays, dayCount, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { averageStress, bodyBatteryMax, hrvMs, restingHr, sleepHours, sleepScore, steps } from "./metrics.js";
 import { isRun } from "./reports.js";
@@ -43,13 +43,12 @@ async function readRange(data: GarminData, range: DateRange): Promise<PeriodRead
   return { activities, sleep, days, hrv };
 }
 
-function readingsWithin({ activities, sleep, days, hrv }: PeriodReadings, { start, end }: DateRange): PeriodReadings {
-  const inRange = (date: string) => date >= start && date <= end;
+function readingsWithin({ activities, sleep, days, hrv }: PeriodReadings, range: DateRange): PeriodReadings {
   return {
-    activities: activities.filter((activity) => inRange(localDateOfGarminGmt(activity.startTimeGMT))),
-    sleep: sleep.filter((night) => inRange(night.calendarDate)),
-    days: days.filter((day) => inRange(day.calendarDate)),
-    hrv: hrv.filter((night) => inRange(night.calendarDate)),
+    activities: activities.filter((activity) => within(range, localDateOfGarminGmt(activity.startTimeGMT))),
+    sleep: sleep.filter((night) => within(range, night.calendarDate)),
+    days: days.filter((day) => within(range, day.calendarDate)),
+    hrv: hrv.filter((night) => within(range, night.calendarDate)),
   };
 }
 

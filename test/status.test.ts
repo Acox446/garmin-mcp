@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type Db } from "../src/db.js";
 import { statusReport, type StatusFacts } from "../src/status.js";
 import { Store } from "../src/store.js";
-import { callJson, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { activity, callJson, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 const NOW = Date.parse(`${TODAY}T20:00:00Z`);
 const HOUR_MS = 3_600_000;
@@ -146,10 +146,7 @@ describe("server_status", () => {
   function seededDb(): Db {
     const db = openDatabase(":memory:");
     const store = new Store(db);
-    store.replaceActivities({ start: "2026-11-01", end: TODAY }, [
-      { activityId: 1, startTimeGMT: "2026-11-03 07:00:00", activityType: { typeKey: "running" } },
-      { activityId: 2, startTimeGMT: `${YESTERDAY} 07:00:00`, activityType: { typeKey: "running" } },
-    ]);
+    store.replaceActivities({ start: "2026-11-01", end: TODAY }, [activity(1, "2026-11-03", "running"), activity(2, YESTERDAY, "running")]);
     store.upsertDaily("daily_summary", [
       { date: "2026-11-01", data: { calendarDate: "2026-11-01", includesWellnessData: false } },
       { date: "2026-11-02", data: dailySummary("2026-11-02") },

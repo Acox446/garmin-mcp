@@ -12,6 +12,7 @@ import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, type DateRange } from "./dates.js";
+import { restingHr } from "./metrics.js";
 
 const LOOKBACK_DAYS = 180;
 
@@ -102,7 +103,7 @@ const RESTING_HR_DAYS = 30;
 
 export async function restingHrAverage(data: GarminData, asOf: string): Promise<number | null> {
   const days = await data.daily("daily_summary", { start: addDays(asOf, -(RESTING_HR_DAYS - 1)), end: asOf });
-  return mean(present(days.map((day) => day.heartRate?.restingValue)));
+  return mean(present(days.map(restingHr)));
 }
 
 async function heartRateReference(data: GarminData, asOf: string): Promise<HeartRateReference | null> {

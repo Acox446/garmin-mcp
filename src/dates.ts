@@ -30,6 +30,10 @@ export function dayCount({ start, end }: DateRange): number {
   return toEpochDay(end) - toEpochDay(start) + 1;
 }
 
+export function within({ start, end }: DateRange, date: string): boolean {
+  return date >= start && date <= end;
+}
+
 export function eachDate({ start, end }: DateRange): string[] {
   const dates: string[] = [];
   for (let day = toEpochDay(start); day <= toEpochDay(end); day++) dates.push(fromEpochDay(day));

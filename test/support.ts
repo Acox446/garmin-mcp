@@ -20,10 +20,13 @@ export function stubGarmin(route: GarminRoute): void {
 
 export const CHART_HTML = "<!doctype html><title>charts</title>";
 
+export function garminData(db = openDatabase(":memory:")): GarminData {
+  return new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
+}
+
 export async function connect(db = openDatabase(":memory:")): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" });
-  const data = new GarminData(new Store(db), new GarminClient(() => Promise.resolve("key")));
-  registerAllTools(server, { data, goals: new GoalStore(db), chartsHtml: CHART_HTML });
+  registerAllTools(server, { data: garminData(db), goals: new GoalStore(db), chartsHtml: CHART_HTML });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "1" });
@@ -38,10 +41,14 @@ export async function callError(name: string, args: Record<string, unknown>): Pr
   return content?.text ?? "";
 }
 
-export async function callJson(name: string, args: Record<string, unknown>, db?: Db): Promise<Record<string, unknown>> {
-  const result = await (await connect(db)).callTool({ name, arguments: args });
+export async function callJsonOn(client: Client, name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const result = await client.callTool({ name, arguments: args });
   const [content] = result.content as { type: string; text: string }[];
   return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
+}
+
+export async function callJson(name: string, args: Record<string, unknown>, db?: Db): Promise<Record<string, unknown>> {
+  return callJsonOn(await connect(db), name, args);
 }
 
 export const TODAY = "2026-12-07";
@@ -50,6 +57,10 @@ export const YESTERDAY = "2026-12-06";
 export function freezeMadridEvening(): void {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${TODAY}T20:00:00Z`));
+}
+
+export function activity(activityId: number, date: string, typeKey: string, fields: Record<string, unknown> = {}) {
+  return { activityId, startTimeGMT: `${date} 07:00:00`, activityType: { typeKey }, ...fields };
 }
 
 export function sleepNight(calendarDate: string) {

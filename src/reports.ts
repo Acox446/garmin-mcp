@@ -1,4 +1,4 @@
-import { addDays, type DateRange } from "./dates.js";
+import { addDays, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
 import { mapPresent, round } from "./units.js";
 import { activityListItem, formatDuration, totalZoneSeconds } from "./views.js";
@@ -28,10 +28,6 @@ export function hrvBaselineRange(weekStart: string): DateRange {
 function mean(values: (number | null | undefined)[]): number | null {
   const present = values.filter((value): value is number => typeof value === "number");
   return present.length === 0 ? null : present.reduce((sum, value) => sum + value, 0) / present.length;
-}
-
-function within({ start, end }: DateRange, date: string): boolean {
-  return date >= start && date <= end;
 }
 
 function hrvTrend(weekStart: string, hrv: HrvSummary[]) {

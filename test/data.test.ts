@@ -1,9 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GarminData } from "../src/data.js";
-import { openDatabase } from "../src/db.js";
-import { GarminClient } from "../src/garmin/client.js";
-import { Store } from "../src/store.js";
-import { freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { freezeMadridEvening, garminData, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -18,7 +14,7 @@ describe("GarminData.daily", () => {
       requests++;
       return Response.json([]);
     });
-    const data = new GarminData(new Store(openDatabase(":memory:")), new GarminClient(() => Promise.resolve("key")));
+    const data = garminData();
     const range = { start: YESTERDAY, end: TODAY };
     await data.daily("sleep", range);
     vi.setSystemTime(Date.now() + 59_000);
@@ -41,7 +37,7 @@ describe("GarminData.heartRateZones", () => {
       requests++;
       return failing ? new Response("Service Unavailable", { status: 503 }) : Response.json([]);
     });
-    const data = new GarminData(new Store(openDatabase(":memory:")), new GarminClient(() => Promise.resolve("key")));
+    const data = garminData();
     await Promise.all([data.heartRateZones(), data.heartRateZones()]);
     vi.setSystemTime(Date.now() + 59_000);
     await data.heartRateZones();

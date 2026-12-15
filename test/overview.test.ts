@@ -1,10 +1,9 @@
-import { Encoder, Profile, type FileIdMesg, type RecordMesg, type SessionMesg } from "@garmin/fitsdk";
-import type { Client } from "@modelcontextprotocol/client";
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addDays, eachDate } from "../src/dates.js";
 import { dailySummaryBriefView, sleepBriefView } from "../src/views.js";
-import { connect, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { runFile, steadyRun } from "./fit-files.js";
+import { callJsonOn, connect, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -113,21 +112,7 @@ const HR_ZONES = [
   },
 ];
 
-function steadyRunArchive(): Uint8Array {
-  const start = Date.parse(`${TODAY}T07:00:00Z`);
-  const encoder = new Encoder();
-  const fileId: FileIdMesg = { type: "activity", manufacturer: "garmin", timeCreated: new Date(start) };
-  encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
-  for (let second = 0; second <= 3000; second++) {
-    const record: RecordMesg = { timestamp: new Date(start + second * 1000), enhancedSpeed: 3.6, distance: second * 3.6, heartRate: 152 };
-    encoder.onMesg(Profile.MesgNum["RECORD"] ?? 0, record);
-  }
-  const session: SessionMesg = { sport: "running", timestamp: new Date(start) };
-  encoder.onMesg(Profile.MesgNum["SESSION"] ?? 0, session);
-  return zipSync({ "run.fit": encoder.close() });
-}
-
-const RUN_ARCHIVE = steadyRunArchive();
+const RUN_ARCHIVE = zipSync({ "run.fit": runFile(steadyRun(50, 152, 152)) });
 
 function requestedDays(url: URL): (date: string) => boolean {
   const [start = "", end = ""] = url.searchParams.has("startDate")
@@ -162,18 +147,12 @@ function historyThrough(end: string): string[] {
   return eachDate({ start: HISTORY_START, end });
 }
 
-async function answer(client: Client, name: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const result = await client.callTool({ name, arguments: args });
-  const [content] = result.content as { text: string }[];
-  return JSON.parse(content?.text ?? "null") as Record<string, unknown>;
-}
-
 describe("get_today", () => {
   it("answers every part on a synced day with the fields and values of the focused tools", async () => {
     freezeMadridEvening();
     stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
-    const today = await answer(client, "get_today");
+    const today = await callJsonOn(client, "get_today");
     expect(Object.keys(today)).toEqual([
       "date",
       "watch_data_through",
@@ -196,16 +175,16 @@ describe("get_today", () => {
       garmin_baseline: { low_below_ms: 44, balanced_from_ms: 49, balanced_to_ms: 63 },
     });
 
-    const sleepList = await answer(client, "get_sleep", { start_date: TODAY });
+    const sleepList = await callJsonOn(client, "get_sleep", { start_date: TODAY });
     expect(today["watch_data_through"]).toBe(sleepList["watch_data_through"]);
-    const readiness = await answer(client, "get_readiness");
+    const readiness = await callJsonOn(client, "get_readiness");
     expect(today["readiness"]).toEqual({
       verdict: readiness["verdict"],
       flags: readiness["flags"],
       illness_watch: readiness["illness_watch"],
       sleep_debt_7d_min: (readiness["sleep"] as Record<string, unknown>)["debt_7d_min"],
     });
-    const load = await answer(client, "get_training_load");
+    const load = await callJsonOn(client, "get_training_load");
     expect(Object.keys(today["load"] as object)).toEqual([
       "fitness_ctl",
       "fatigue_atl",
@@ -216,7 +195,7 @@ describe("get_today", () => {
       "load_7d",
     ]);
     expect(load).toMatchObject(today["load"] as object);
-    const listed = await answer(client, "list_activities", { start_date: YESTERDAY });
+    const listed = await callJsonOn(client, "list_activities", { start_date: YESTERDAY });
     expect(today["recent_activities"]).toEqual(listed["activities"]);
     expect((today["recent_activities"] as { id: number }[]).map((item) => item.id)).toEqual([5, 6]);
 
@@ -229,7 +208,7 @@ describe("get_today", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(`${TODAY}T05:00:00Z`));
     stubAccount(historyThrough(YESTERDAY), ACTIVITIES.filter((listed) => !listed.startTimeGMT.startsWith(TODAY)));
-    const today = await answer(await connect(), "get_today");
+    const today = await callJsonOn(await connect(), "get_today");
     expect(today).toMatchObject({ date: TODAY, watch_data_through: null, sleep: null, hrv: null, day: null });
     expect(today["readiness"]).toHaveProperty("verdict", expect.stringMatching(/^(green|amber|red)$/) as unknown);
     expect((today["recent_activities"] as { id: number }[]).map((item) => item.id)).toEqual([5]);
@@ -238,7 +217,7 @@ describe("get_today", () => {
   it("answers for a brand-new account and says what history is missing", async () => {
     freezeMadridEvening();
     stubAccount([], []);
-    expect(await answer(await connect(), "get_today")).toEqual({
+    expect(await callJsonOn(await connect(), "get_today")).toEqual({
       date: TODAY,
       watch_data_through: null,
       sleep: null,
@@ -273,10 +252,10 @@ describe("get_today", () => {
     freezeMadridEvening();
     stubAccount([], []);
     const client = await connect();
-    await answer(client, "set_race_goal", { name: "Spring marathon", date: "2027-04-11", distance_km: 42.195 });
-    await answer(client, "set_race_goal", { name: "Autumn 10k", date: "2026-11-22", distance_km: 10 });
-    await answer(client, "set_race_goal", { name: "January half", date: "2027-01-10", distance_km: 21.0975, target_time: "1:39:00" });
-    expect((await answer(client, "get_today"))["next_race"]).toEqual({
+    await callJsonOn(client, "set_race_goal", { name: "Spring marathon", date: "2027-04-11", distance_km: 42.195 });
+    await callJsonOn(client, "set_race_goal", { name: "Autumn 10k", date: "2026-11-22", distance_km: 10 });
+    await callJsonOn(client, "set_race_goal", { name: "January half", date: "2027-01-10", distance_km: 21.0975, target_time: "1:39:00" });
+    expect((await callJsonOn(client, "get_today"))["next_race"]).toEqual({
       id: 3,
       name: "January half",
       date: "2027-01-10",
@@ -291,10 +270,10 @@ describe("get_today", () => {
     freezeMadridEvening();
     const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
-    await answer(client, "get_today");
+    await callJsonOn(client, "get_today");
     vi.setSystemTime(Date.now() + 600_000);
     requests.length = 0;
-    await answer(client, "get_today");
+    await callJsonOn(client, "get_today");
     expect(requests.sort()).toEqual([
       "/activitylist-service/activities/search/activities",
       `/hrv-service/hrv/daily/${addDays(TODAY, -7)}/${TODAY}`,
@@ -309,9 +288,9 @@ describe("get_athlete_context", () => {
     freezeMadridEvening();
     stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
-    await answer(client, "set_race_goal", { name: "Autumn 10k", date: "2026-11-22", distance_km: 10 });
-    await answer(client, "set_race_goal", { name: "January half", date: "2027-01-10", distance_km: 21.0975, target_time: "1:39:00" });
-    const context = await answer(client, "get_athlete_context");
+    await callJsonOn(client, "set_race_goal", { name: "Autumn 10k", date: "2026-11-22", distance_km: 10 });
+    await callJsonOn(client, "set_race_goal", { name: "January half", date: "2027-01-10", distance_km: 21.0975, target_time: "1:39:00" });
+    const context = await callJsonOn(client, "get_athlete_context");
     expect(Object.keys(context)).toEqual([
       "as_of",
       "time_zone",
@@ -332,9 +311,9 @@ describe("get_athlete_context", () => {
       race_goals: [{ name: "January half", days_to_go: 34 }],
     });
     expect(context["race_goals"]).toHaveLength(1);
-    expect(context["heart_rate"]).toEqual({ hr_zones: await answer(client, "get_hr_zones"), resting_hr_30d_avg: 48 });
+    expect(context["heart_rate"]).toEqual({ hr_zones: await callJsonOn(client, "get_hr_zones"), resting_hr_30d_avg: 48 });
 
-    const load = await answer(client, "get_training_load");
+    const load = await callJsonOn(client, "get_training_load");
     expect(Object.keys(context["training_load"] as object)).toEqual([
       "fitness_ctl",
       "fatigue_atl",
@@ -346,7 +325,7 @@ describe("get_athlete_context", () => {
     ]);
     expect(load).toMatchObject(context["training_load"] as object);
 
-    const running = (await answer(client, "get_running_performance")) as {
+    const running = (await callJsonOn(client, "get_running_performance")) as {
       vdot: number;
       fitness: { used_for_predictions: string };
       predictions: { distance: string; time: string; pace: string }[];
@@ -377,7 +356,7 @@ describe("get_athlete_context", () => {
       activity(4, YESTERDAY, "strength_training", { duration: 2880, activityTrainingLoad: 30 }),
       activity(5, TODAY, "running", { duration: 3600, distance: 10000, activityTrainingLoad: 100 }),
     ]);
-    expect((await answer(await connect(), "get_athlete_context"))["sport_mix_28d"]).toEqual([
+    expect((await callJsonOn(await connect(), "get_athlete_context"))["sport_mix_28d"]).toEqual([
       { type: "running", sessions: 2, hours: 1.5, distance_km: 15.2, load: 150, load_pct: 75 },
       { type: "strength_training", sessions: 1, hours: 0.8, distance_km: null, load: 30, load_pct: 15 },
       { type: "cycling", sessions: 1, hours: 0.3, distance_km: 8, load: 20, load_pct: 10 },
@@ -387,7 +366,7 @@ describe("get_athlete_context", () => {
   it("leaves the load share out when no session has a training load", async () => {
     freezeMadridEvening();
     stubAccount([], [activity(1, TODAY, "walking", { duration: 1800, distance: 2500 })]);
-    expect((await answer(await connect(), "get_athlete_context"))["sport_mix_28d"]).toEqual([
+    expect((await callJsonOn(await connect(), "get_athlete_context"))["sport_mix_28d"]).toEqual([
       { type: "walking", sessions: 1, hours: 0.5, distance_km: 2.5, load: 0, load_pct: null },
     ]);
   });
@@ -404,7 +383,7 @@ describe("get_athlete_context", () => {
       }
       return Response.json([]);
     });
-    const context = await answer(await connect(), "get_athlete_context");
+    const context = await callJsonOn(await connect(), "get_athlete_context");
     expect(context["heart_rate"]).toHaveProperty("resting_hr_30d_avg", 51.5);
   });
 
@@ -412,11 +391,11 @@ describe("get_athlete_context", () => {
     freezeMadridEvening();
     stubAccount([], []);
     const client = await connect();
-    expect(await answer(client, "get_athlete_context")).toEqual({
+    expect(await callJsonOn(client, "get_athlete_context")).toEqual({
       as_of: TODAY,
       time_zone: "Europe/Madrid",
       data_since: { history_start: TODAY, history_days: 1 },
-      heart_rate: { hr_zones: await answer(client, "get_hr_zones"), resting_hr_30d_avg: null },
+      heart_rate: { hr_zones: await callJsonOn(client, "get_hr_zones"), resting_hr_30d_avg: null },
       vo2max: null,
       training_load: {
         fitness_ctl: 0,
@@ -442,10 +421,10 @@ describe("get_athlete_context", () => {
     freezeMadridEvening();
     const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
-    await answer(client, "get_athlete_context");
+    await callJsonOn(client, "get_athlete_context");
     vi.setSystemTime(Date.now() + 600_000);
     requests.length = 0;
-    await answer(client, "get_athlete_context");
+    await callJsonOn(client, "get_athlete_context");
     expect(requests.sort()).toEqual([
       "/activitylist-service/activities/search/activities",
       "/biometric-service/heartRateZones/v2",
@@ -458,12 +437,12 @@ describe("get_athlete_context", () => {
     freezeMadridEvening();
     const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
     const client = await connect();
-    await answer(client, "get_today");
-    await answer(client, "get_athlete_context");
+    await callJsonOn(client, "get_today");
+    await callJsonOn(client, "get_athlete_context");
     vi.setSystemTime(Date.now() + 600_000);
     requests.length = 0;
-    await answer(client, "get_today");
-    await answer(client, "get_athlete_context");
+    await callJsonOn(client, "get_today");
+    await callJsonOn(client, "get_athlete_context");
     expect(requests.sort()).toEqual([
       "/activitylist-service/activities/search/activities",
       "/biometric-service/heartRateZones/v2",

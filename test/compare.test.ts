@@ -1,7 +1,7 @@
 import { zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runFile, steadyRun } from "./fit-files.js";
-import { callError, callJson, connect, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { activity, callError, callJson, callJsonOn, connect, freezeMadridEvening, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -55,10 +55,6 @@ function stubAccount({ activities = [], sleep = [], days = [], hrv = [], vo2max 
     return Response.json([]);
   });
   return requests;
-}
-
-function activity(activityId: number, date: string, typeKey: string, fields: Record<string, unknown> = {}) {
-  return { activityId, startTimeGMT: `${date} 07:00:00`, activityType: { typeKey }, ...fields };
 }
 
 describe("compare_periods", () => {
@@ -502,9 +498,7 @@ describe("find_similar_activities", () => {
     const client = await connect();
     await client.callTool({ name: "get_activity_laps", arguments: { id: 1 } });
     const downloads = requests.filter((request) => request.startsWith("/download-service")).length;
-    const result = await client.callTool({ name: "find_similar_activities", arguments: { id: 100 } });
-    const [content] = result.content as { text: string }[];
-    const matches = (JSON.parse(content?.text ?? "{}") as { matches: Record<string, unknown>[] }).matches;
+    const { matches } = (await callJsonOn(client, "find_similar_activities", { id: 100 })) as { matches: Record<string, unknown>[] };
     expect(matches.map((match) => match["efficiency_factor"])).toEqual([undefined, 1.2]);
     expect(requests.filter((request) => request.startsWith("/download-service"))).toHaveLength(downloads);
   });
