@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { Client, StreamableHTTPClientTransport, type VersionNegotiationOptions } from "@modelcontextprotocol/client";
 import pkceChallenge from "pkce-challenge";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { GithubOAuthProvider, type UpstreamIdentity } from "../src/auth/github-provider.js";
 import { OAuthStore } from "../src/auth/oauth-store.js";
@@ -14,6 +14,7 @@ import { Store } from "../src/store.js";
 const PUBLIC_URL = new URL("https://garmin.example.test");
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 const RESOURCE = "https://garmin.example.test/mcp";
+const DAY_MS = 86_400_000;
 
 const upstream = {
   nextUser: { id: 12345678, login: "octocat" },
@@ -238,6 +239,30 @@ describe("request log", () => {
     }
   });
 
+  it("cuts a long path short", async () => {
+    expect((await loggedLine(`${base}/${"a".repeat(5000)}`)).length).toBeLessThan(200);
+  });
+
+  it("keeps a request's method and target on one log line of bounded length", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      const forged = "tools/call 200 1ms\n2026-01-01T00:00:00.000Z GET /mcp 200 1ms";
+      await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: forged, params: { name: "x".repeat(5000) } }),
+      });
+      await vi.waitFor(() => {
+        expect(log).toHaveBeenCalled();
+      });
+      const line = String(log.mock.calls[0]?.[0]);
+      expect(line).toMatch(/^\S+ POST \/mcp \S+ \S+ 401 \d+ms$/);
+      expect(line.length).toBeLessThan(400);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("logs paths served by the SDK's routers as requested", async () => {
     expect(await loggedLine(`${base}/.well-known/oauth-authorization-server`)).toMatch(
       / GET \/\.well-known\/oauth-authorization-server 200 \d+ms$/,
@@ -260,6 +285,56 @@ describe("dynamic client registration", () => {
 async function publishedIssuer(): Promise<string> {
   return String((await json(await fetch(`${base}/.well-known/oauth-authorization-server`)))["issuer"]);
 }
+
+describe("client secrets", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lets a client with a secret keep refreshing more than 30 days after it registered", async () => {
+    const registration = await json(
+      await fetch(`${base}/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          redirect_uris: [CLAUDE_CALLBACK],
+          client_name: "Claude",
+          token_endpoint_auth_method: "client_secret_post",
+        }),
+      }),
+    );
+    const client = { client_id: String(registration["client_id"]), client_secret: String(registration["client_secret"]) };
+    const { code_verifier, code_challenge } = await pkceChallenge();
+    const redirect = await authorizeAs(OWNER, client.client_id, code_challenge);
+    const issued = await token({
+      grant_type: "authorization_code",
+      ...client,
+      code: redirect.searchParams.get("code") ?? "",
+      code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+      resource: RESOURCE,
+    });
+    expect(issued.status).toBe(200);
+
+    const registeredAt = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(registeredAt + 20 * DAY_MS);
+    const afterTwentyDays = await token({
+      grant_type: "refresh_token",
+      ...client,
+      refresh_token: String((await json(issued))["refresh_token"]),
+    });
+    expect(afterTwentyDays.status).toBe(200);
+
+    vi.setSystemTime(registeredAt + 40 * DAY_MS);
+    const afterFortyDays = await token({
+      grant_type: "refresh_token",
+      ...client,
+      refresh_token: String((await json(afterTwentyDays))["refresh_token"]),
+    });
+    expect(afterFortyDays.status).toBe(200);
+  });
+});
 
 describe("authorization code flow", () => {
   it("names this server as issuer in the redirect, as its metadata promises (RFC 9207)", async () => {
