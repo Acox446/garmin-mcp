@@ -1,11 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, type Db } from "../src/db.js";
 import { statusReport, type StatusFacts } from "../src/status.js";
 import { Store } from "../src/store.js";
-import { activity, callJson, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { activity, callJson, connect, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 const NOW = Date.parse(`${TODAY}T20:00:00Z`);
 const HOUR_MS = 3_600_000;
@@ -87,7 +87,7 @@ describe("statusReport", () => {
   });
 
   it("names the script that records the expiry date when none is recorded or the file is unreadable", () => {
-    for (const keyExpiry of [{ state: "missing" }, { state: "invalid" }] as const) {
+    for (const keyExpiry of [{ state: "missing" }, { state: "invalid" }, { state: "unreadable" }] as const) {
       const report = statusReport({ ...healthyFacts(), keyExpiry });
       expect(report.garmin_key).toEqual({ expires_on: null, days_left: null });
       expect(report.notes).toEqual([expect.stringContaining("scripts/set-garmin-key-expiry.sh YYYY-MM-DD")]);
@@ -243,5 +243,25 @@ describe("server_status", () => {
     vi.stubEnv("GARMIN_MCP_DATA_DIR", mkdtempSync(join(tmpdir(), "garmin-mcp-status-")));
     const status = await callJson("server_status", {}, seededDb());
     expect(status["notes"]).toEqual([expect.stringMatching(/No Garmin API key expiry date is recorded.*set-garmin-key-expiry\.sh/)]);
+  });
+
+  it.each([
+    ["has no read permission", (path: string) => {
+      chmodSync(path, 0o000);
+    }],
+    ["is a folder", (path: string) => {
+      rmSync(path);
+      mkdirSync(path);
+    }],
+  ])("says the expiry file cannot be read, without naming its path, when it %s", async (_, breakFile) => {
+    stubTodaySummary(dailySummary(TODAY));
+    breakFile(join(dataDir, "garmin-key-expiry"));
+    const result = await (await connect(seededDb())).callTool({ name: "server_status", arguments: {} });
+    const [content] = result.content as { type: string; text: string }[];
+    expect(result.isError).toBeFalsy();
+    expect(content?.text).not.toContain(dataDir);
+    const status = JSON.parse(content?.text ?? "null") as Record<string, unknown>;
+    expect(status["garmin_key"]).toEqual({ expires_on: null, days_left: null });
+    expect(status["notes"]).toEqual([expect.stringMatching(/garmin-key-expiry exists but this server cannot read it.*set-garmin-key-expiry\.sh/)]);
   });
 });

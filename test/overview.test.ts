@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zipSync } from "fflate";
@@ -297,6 +297,25 @@ describe("get_today", () => {
     if (recorded !== null) writeFileSync(join(dataDir, "garmin-key-expiry"), recorded);
     const notes = (await callJsonOn(await connect(), "get_today"))["notes"] as string[];
     expect(notes.join(" ")).not.toContain("Garmin API key");
+  });
+
+  it.each([
+    ["has no read permission", (path: string) => {
+      writeFileSync(path, "2026-12-10\n");
+      chmodSync(path, 0o000);
+    }],
+    ["is a folder", (path: string) => {
+      mkdirSync(path);
+    }],
+  ])("answers and says nothing about the Garmin key when its expiry file %s", async (_, breakFile) => {
+    freezeMadridEvening();
+    stubAccount([], []);
+    breakFile(join(dataDir, "garmin-key-expiry"));
+    const result = await (await connect()).callTool({ name: "get_today", arguments: {} });
+    const [content] = result.content as { type: string; text: string }[];
+    expect(result.isError).toBeFalsy();
+    expect(content?.text).not.toContain(dataDir);
+    expect(content?.text).not.toContain("Garmin API key");
   });
 
   it("asks Garmin once each for activities, daily summaries, HRV and sleep when the history is cached", async () => {

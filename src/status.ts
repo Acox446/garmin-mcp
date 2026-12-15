@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { garminKeyExpiryPath } from "./config.js";
 import type { GarminData } from "./data.js";
@@ -11,7 +11,11 @@ const SYNC_OVERDUE_HOURS = 36;
 const SYNC_LOGS = "logs/sync.log and logs/sync.err.log on the Mac mini";
 const RECORD_EXPIRY = "On the Mac mini, run scripts/set-garmin-key-expiry.sh YYYY-MM-DD with the date shown on Garmin's key page.";
 
-export type KeyExpiry = { state: "recorded"; date: string } | { state: "missing" } | { state: "invalid" };
+export type KeyExpiry =
+  | { state: "recorded"; date: string }
+  | { state: "missing" }
+  | { state: "invalid" }
+  | { state: "unreadable" };
 
 type GarminCheck = { reachable: true } | { reachable: false; error: string };
 
@@ -25,11 +29,22 @@ export type StatusFacts = {
   keyExpiry: KeyExpiry;
 };
 
+function recordedExpiry(text: string): KeyExpiry {
+  const date = text.trim();
+  return isIsoDate(date) ? { state: "recorded", date } : { state: "invalid" };
+}
+
+function isMissingFile(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 export function readKeyExpiry(): KeyExpiry {
   const path = garminKeyExpiryPath();
-  if (!existsSync(path)) return { state: "missing" };
-  const date = readFileSync(path, "utf8").trim();
-  return isIsoDate(date) ? { state: "recorded", date } : { state: "invalid" };
+  try {
+    return recordedExpiry(readFileSync(path, "utf8"));
+  } catch (error) {
+    return isMissingFile(error) ? { state: "missing" } : { state: "unreadable" };
+  }
 }
 
 async function checkGarmin(data: GarminData): Promise<Pick<StatusFacts, "garmin" | "watchDataThrough">> {
@@ -76,6 +91,8 @@ function keyNotes(expiry: KeyExpiry, today: string): string[] {
       return [`No Garmin API key expiry date is recorded, so this server cannot warn before the key expires. ${RECORD_EXPIRY}`];
     case "invalid":
       return [`data/garmin-key-expiry does not hold a YYYY-MM-DD date, so the key's expiry is unknown. ${RECORD_EXPIRY}`];
+    case "unreadable":
+      return [`data/garmin-key-expiry exists but this server cannot read it (no read permission, or it is a folder), so the key's expiry is unknown. Delete it first. ${RECORD_EXPIRY}`];
     case "recorded":
       return keyExpiryWarnings(expiry.date, today);
   }
