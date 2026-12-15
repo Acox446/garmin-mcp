@@ -432,6 +432,46 @@ describe("compare_activities", () => {
     expect(requests).toHaveLength(8);
     expect(new Set(requests).size).toBe(8);
   });
+
+  it("asks Garmin only for the files once list_activities has cached the activities", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({ activities: runs, files });
+    const client = await connect();
+    await callJsonOn(client, "list_activities", { start_date: "2026-11-22" });
+    requests.length = 0;
+    await callJsonOn(client, "compare_activities", { ids: [11, 12, 13] });
+    expect(requests).toEqual(["/download-service/files/activity/11", "/download-service/files/activity/12"]);
+  });
+
+  it("still compares when a file cannot be read, says why each analysis is missing, and downloads no file for other sports", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount({
+      activities: [
+        activity(21, "2026-12-01", "running", { duration: 900 }),
+        activity(22, "2026-12-02", "running", { duration: 1800 }),
+        activity(23, "2026-12-03", "cycling", { duration: 3600 }),
+      ],
+      files: new Map([[21, runFile(steadyRun(15, 150, 150))]]),
+    });
+    const { activities } = (await callJson("compare_activities", { ids: [21, 22, 23] })) as { activities: Record<string, unknown>[] };
+    expect(activities[0]).toMatchObject({
+      efficiency_factor: 1.2,
+      decoupling_pct: null,
+      note: "Decoupling needs at least 20 minutes of moving time.",
+    });
+    expect(activities[1]).toMatchObject({
+      efficiency_factor: null,
+      decoupling_pct: null,
+      hr_drift_bpm: null,
+      pace_variability_pct: null,
+      note: "The activity file could not be read, so there is no run analysis.",
+    });
+    expect(activities[2]).not.toHaveProperty("note");
+    expect(requests.filter((request) => request.startsWith("/download-service"))).toEqual([
+      "/download-service/files/activity/21",
+      "/download-service/files/activity/22",
+    ]);
+  });
 });
 
 describe("find_similar_activities", () => {

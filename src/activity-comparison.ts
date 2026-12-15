@@ -3,25 +3,33 @@ import { addDays, localToday, type DateRange } from "./dates.js";
 import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import { round } from "./units.js";
-import { activityListItem, activityPaceSeconds } from "./views.js";
+import { readableAnalysis, UNREADABLE } from "./insights.js";
+import { activityListItem, activityPaceSeconds, isFootActivity } from "./views.js";
 
-type Compared = { summary: SummarizedActivity; analysis: RunAnalysis | null };
+type AnalysisFields = Pick<RunAnalysis, "efficiency_factor" | "decoupling_pct" | "hr_drift_bpm" | "pace_variability_pct" | "note">;
+type Compared = { summary: SummarizedActivity; analysis: AnalysisFields | null };
+
+const UNREADABLE_FILE: AnalysisFields = {
+  efficiency_factor: null,
+  decoupling_pct: null,
+  hr_drift_bpm: null,
+  pace_variability_pct: null,
+  note: "The activity file could not be read, so there is no run analysis.",
+};
 
 async function summaries(data: GarminData, ids: number[]): Promise<SummarizedActivity[]> {
   const found: SummarizedActivity[] = [];
-  for (const id of ids) found.push((await data.activity(id)).summary);
+  for (const id of ids) found.push(await data.activitySummary(id));
   return found;
 }
 
-async function analysisOf(data: GarminData, summary: SummarizedActivity): Promise<RunAnalysis | null> {
-  if (summary.manualActivity === true) return null;
-  return (await data.activityFile(summary.activityId)).analysis;
-}
-
-function analysisFields(analysis: RunAnalysis | null) {
-  if (analysis === null) return {};
-  const { efficiency_factor, decoupling_pct, hr_drift_bpm, pace_variability_pct } = analysis;
-  return { efficiency_factor, decoupling_pct, hr_drift_bpm, pace_variability_pct };
+async function analysisOf(data: GarminData, summary: SummarizedActivity): Promise<AnalysisFields | null> {
+  if (summary.manualActivity === true || !isFootActivity(summary)) return null;
+  const analysis = await readableAnalysis(data, summary.activityId);
+  if (analysis === UNREADABLE) return UNREADABLE_FILE;
+  if (analysis === null) return null;
+  const { efficiency_factor, decoupling_pct, hr_drift_bpm, pace_variability_pct, note } = analysis;
+  return { efficiency_factor, decoupling_pct, hr_drift_bpm, pace_variability_pct, note };
 }
 
 const DIFFERENCE_DECIMALS = [
@@ -69,7 +77,7 @@ export async function compareActivities(data: GarminData, ids: number[]) {
     (await summaries(data, ids)).map(async (summary) => ({ summary, analysis: await analysisOf(data, summary) })),
   );
   return {
-    activities: compared.map(({ summary, analysis }) => ({ ...activityListItem(summary), ...analysisFields(analysis) })),
+    activities: compared.map(({ summary, analysis }) => ({ ...activityListItem(summary), ...analysis })),
     differences_from_first: differencesFromFirst(compared),
   };
 }
@@ -138,7 +146,7 @@ function searchWindow(days: number): DateRange {
 export async function similarActivities(data: GarminData, id: number, days: number) {
   const window = searchWindow(days);
   const activities = await data.activities(window);
-  const reference = activities.find((activity) => activity.activityId === id) ?? (await data.activity(id)).summary;
+  const reference = activities.find((activity) => activity.activityId === id) ?? (await data.activitySummary(id));
   const type = reference.activityType.typeKey;
   const { bounds, isSimilar } = similarityRule(reference);
   const matches = activities

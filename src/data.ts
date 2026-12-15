@@ -57,11 +57,23 @@ export class GarminData {
     const fetchedAt = Date.now();
     const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
     this.store.setActivityDetail(id, detail, fetchedAt);
+    return { ...this.#storedAgain(id), detail };
+  }
+
+  async activitySummary(id: number): Promise<SummarizedActivity> {
+    const stored = this.store.activity(id);
+    if (stored === undefined) return (await this.#fetchActivitySummary(id)).summary;
+    const date = localDateOfGarminGmt(stored.summary.startTimeGMT);
+    await this.activities({ start: date, end: date });
+    return this.#storedAgain(id).summary;
+  }
+
+  #storedAgain(id: number): StoredActivity {
     const refreshed = this.store.activity(id);
     if (refreshed === undefined) {
       throw new Error(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
     }
-    return { ...refreshed, detail };
+    return refreshed;
   }
 
   cachedActivityFile(id: number): ParsedActivityFile | null {

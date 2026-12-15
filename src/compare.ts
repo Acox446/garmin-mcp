@@ -64,7 +64,7 @@ export function registerCompareTools(server: McpServer, data: GarminData): void 
     {
       title: "Compare activities",
       description:
-        "Call when the user wants 2 to 5 given workouts side by side (Sunday's long run against the one two weeks ago). Returns each activity's list_activities fields in the order given, plus efficiency factor, decoupling %, heart-rate drift and pace variability % for running, walking and hiking; then differences_from_first, each later activity minus the first for every number both have, where a negative avg_pace_slower_s_per_km is faster. To find comparable runs first, use find_similar_activities.",
+        "Call when the user wants 2 to 5 given workouts side by side (Sunday's long run against the one two weeks ago). Returns each activity's list_activities fields in the order given, plus efficiency factor, decoupling %, heart-rate drift and pace variability % for running, walking and hiking, with a note saying why any is missing; then differences_from_first, each later activity minus the first for every number both have, where a negative avg_pace_slower_s_per_km is faster. To find comparable runs first, use find_similar_activities.",
       inputSchema: z.object({
         ids: z
           .array(z.number().int().positive())

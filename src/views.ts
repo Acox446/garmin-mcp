@@ -47,7 +47,7 @@ function km(meters: number | null | undefined): number | null {
 const PACED_ACTIVITY = /run|walk|hik/;
 const CYCLING_ACTIVITY = /cycl|bik|ride|bmx/;
 
-function isFootActivity(activity: SummarizedActivity): boolean {
+export function isFootActivity(activity: SummarizedActivity): boolean {
   return PACED_ACTIVITY.test(activity.activityType.typeKey);
 }
 

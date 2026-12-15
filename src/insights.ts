@@ -66,6 +66,17 @@ function plural(count: number, one: string, many: string): string {
   return `${String(count)} ${count === 1 ? one : many}`;
 }
 
+export const UNREADABLE = "unreadable";
+
+export async function readableAnalysis(data: GarminData, id: number): Promise<RunAnalysis | null | typeof UNREADABLE> {
+  try {
+    return (await data.activityFile(id)).analysis;
+  } catch (error) {
+    console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
+    return UNREADABLE;
+  }
+}
+
 async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   const analyses = new Map<number, RunAnalysis | null>();
   const missing: number[] = [];
@@ -79,12 +90,9 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   for (let index = 0; index < toDownload.length; index += FILE_DOWNLOAD_CONCURRENCY) {
     await Promise.all(
       toDownload.slice(index, index + FILE_DOWNLOAD_CONCURRENCY).map(async (id) => {
-        try {
-          analyses.set(id, (await data.activityFile(id)).analysis);
-        } catch (error) {
-          unreadable++;
-          console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
-        }
+        const analysis = await readableAnalysis(data, id);
+        if (analysis === UNREADABLE) unreadable++;
+        else analyses.set(id, analysis);
       }),
     );
   }
