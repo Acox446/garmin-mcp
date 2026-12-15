@@ -46,7 +46,9 @@ export class GarminData {
     const [detail] = await Promise.all([this.client.activity(id), this.activities({ start: date, end: date })]);
     this.store.setActivityDetail(id, detail, fetchedAt);
     const refreshed = this.store.activity(id);
-    if (refreshed === undefined) throw new Error(`Activity ${String(id)} is no longer in Garmin Connect`);
+    if (refreshed === undefined) {
+      throw new Error(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
+    }
     return { ...refreshed, detail };
   }
 
@@ -90,7 +92,11 @@ export class GarminData {
     const date = localDateOfGarminGmt(detail.summaryDTO.startTimeGMT);
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
-    if (stored === undefined) throw new Error(`Activity ${String(id)} was not found`);
+    if (stored === undefined) {
+      throw new Error(
+        `Garmin returned activity ${String(id)} but not in the activity list for its day, so it may have just been deleted. Use list_activities to find current activity IDs.`,
+      );
+    }
     this.store.setActivityDetail(id, detail, fetchedAt);
     return { ...stored, detail };
   }

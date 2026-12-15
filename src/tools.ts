@@ -45,7 +45,7 @@ const rangeWithDetail = dateRange.extend({ detail: detailLevel });
 
 const analysisInput = z.object({
   date: isoDate
-    .refine((date) => date <= localToday(), `date cannot be after today (${TIME_ZONE})`)
+    .refine((date) => date <= localToday(), `date cannot be after today (${TIME_ZONE}); leave it out to use today`)
     .optional()
     .describe(`Day to evaluate, YYYY-MM-DD in ${TIME_ZONE}, not after today; defaults to today`),
   detail: detailLevel,

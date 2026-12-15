@@ -57,7 +57,7 @@ const SHOWS = "Shows an interactive chart in Claude and returns the plotted numb
 
 const pastRange = dateRange.refine(
   ({ end_date }) => end_date === undefined || end_date <= localToday(),
-  `end_date cannot be after today (${TIME_ZONE}); charts show only days that have happened`,
+  `end_date cannot be after today (${TIME_ZONE}); charts show only days that have happened, so leave end_date out to end today`,
 );
 
 export function registerChartTools(server: McpServer, data: GarminData, html: string): void {

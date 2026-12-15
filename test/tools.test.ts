@@ -104,6 +104,78 @@ describe("errors that tell the model what to do next", () => {
     vi.stubGlobal("fetch", () => Promise.resolve(new Response("Unauthorized", { status: 401 })));
     expect(await callError("get_hr_zones", {})).toContain("set-garmin-key.sh");
   });
+
+  it("says Garmin did not answer in time and that trying again shortly is fine", async () => {
+    stubGarmin(() => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError")));
+    expect(await callError("get_hr_zones", {})).toBe(
+      "Garmin did not answer within 30 seconds. This is usually temporary; try again in a minute.",
+    );
+  });
+
+  it("says Garmin could not be reached rather than showing the network error", async () => {
+    stubGarmin(() => Promise.reject(new TypeError("fetch failed")));
+    expect(await callError("get_hr_zones", {})).toBe(
+      "Garmin could not be reached (network error). This is usually temporary; try again in a minute.",
+    );
+  });
+
+  it("says to wait when Garmin rate-limits the server", async () => {
+    stubGarmin(() => new Response("Too Many Requests", { status: 429 }));
+    expect(await callError("get_hr_zones", {})).toMatch(/HTTP 429.*Wait a few minutes/);
+  });
+
+  it("puts a Garmin server error on Garmin's side and leaves out the page it returned", async () => {
+    stubGarmin(() => new Response("<html>Service Unavailable</html>", { status: 503 }));
+    const text = await callError("get_hr_zones", {});
+    expect(text).toMatch(/HTTP 503.*on Garmin's side, not this server.*Try again in a few minutes/);
+    expect(text).not.toContain("Service Unavailable");
+  });
+
+  it.each([
+    ["a page that is not JSON", () => new Response("<html>Maintenance</html>")],
+    ["JSON in a shape this server does not know", () => Response.json({ zones: "none" })],
+  ])("says the server needs an update when Garmin answers with %s", async (_shape, answer) => {
+    stubGarmin(answer);
+    const text = await callError("get_hr_zones", {});
+    expect(text).toBe(
+      "Garmin answered /biometric-service/heartRateZones/v2 with data this server cannot read; Garmin may have changed its API. Retrying will not help; tell the user the server needs an update.",
+    );
+  });
+
+  it("says the server needs an update when the token endpoint answers with something other than a token", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("not a token")));
+    expect(await callError("get_hr_zones", {})).toMatch(/personal-api-key\/token with data this server cannot read/);
+  });
+
+  function stubActivity(listed: () => boolean): void {
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/activity-service")) {
+        return Response.json({ activityId: 9, activityTypeDTO: { typeKey: "running" }, summaryDTO: { startTimeGMT: `${TODAY}T17:00:00.0` } });
+      }
+      return Response.json(listed() ? [{ activityId: 9, startTimeGMT: `${TODAY} 17:00:00`, activityType: { typeKey: "running" } }] : []);
+    });
+  }
+
+  it("points to list_activities when an activity is missing from its day's list", async () => {
+    freezeMadridEvening();
+    stubActivity(() => false);
+    expect(await callError("get_activity", { id: 9 })).toMatch(/activity 9 .*may have just been deleted.*list_activities/);
+  });
+
+  it("points to list_activities when an activity was deleted after it was first fetched", async () => {
+    freezeMadridEvening();
+    let listed = true;
+    stubActivity(() => listed);
+    const client = await connect();
+    await client.callTool({ name: "get_activity", arguments: { id: 9 } });
+    listed = false;
+    vi.setSystemTime(Date.now() + 61_000);
+    const result = await client.callTool({ name: "get_activity", arguments: { id: 9 } });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      { type: "text", text: "Activity 9 is no longer in Garmin Connect. Use list_activities to find current activity IDs." },
+    ]);
+  });
 });
 
 describe("data freshness", () => {
@@ -365,7 +437,7 @@ describe("analysis dates", () => {
   it("refuses a day after today", async () => {
     freezeMadridEvening();
     stubGarmin(() => Response.json([]));
-    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today/);
+    expect(await callError("get_training_load", { date: "2026-12-08" })).toMatch(/after today.*leave it out to use today/);
   });
 });
 
@@ -501,8 +573,8 @@ describe("chart tools", () => {
 
   it("refuse a range that ends after today", async () => {
     freezeMadridEvening();
-    expect(await callError("show_training_load_chart", { start_date: YESTERDAY, end_date: "2026-12-08" })).toContain(
-      "end_date cannot be after today",
+    expect(await callError("show_training_load_chart", { start_date: YESTERDAY, end_date: "2026-12-08" })).toMatch(
+      /end_date cannot be after today.*leave end_date out to end today/,
     );
   });
 

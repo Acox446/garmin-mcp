@@ -10,7 +10,7 @@ import { Store } from "../src/store.js";
 
 const TOKEN = `x.${Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 86_400 })).toString("base64url")}.y`;
 
-type GarminRoute = (url: URL) => Response;
+type GarminRoute = (url: URL) => Response | Promise<Response>;
 
 export function stubGarmin(route: GarminRoute): void {
   vi.stubGlobal("fetch", (input: URL) =>
