@@ -1,11 +1,12 @@
 import type { Client } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHARTS_URI } from "../src/charts.js";
-import { localDateTime } from "../src/dates.js";
+import { eachDate, localDateTime } from "../src/dates.js";
 import { dailySummaryView, sleepView } from "../src/views.js";
 import {
   callError,
   callJson,
+  callJsonOn,
   CHART_HTML,
   connect,
   dailySummary,
@@ -237,6 +238,24 @@ describe("data freshness", () => {
       missing_dates: ["2026-12-04", "2026-12-05"],
       days: [],
     });
+  });
+
+  it("leaves days that have not happened out of get_hrv", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/hrv-service")) {
+        return Response.json({ hrvSummaries: [{ calendarDate: YESTERDAY, lastNightAvg: 60 }] });
+      }
+      return Response.json({ data: [] });
+    });
+    const hrv = await callJson("get_hrv", { start_date: YESTERDAY, end_date: "2026-12-09" });
+    expect(hrv["range"]).toEqual({ start: YESTERDAY, end: "2026-12-09" });
+    expect(hrv["missing_dates"]).toEqual([TODAY]);
+    expect(hrv["days"]).toMatchObject([
+      { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 60 },
+      { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: 60 },
+    ]);
+    expect(await callJson("get_hrv", { start_date: "2026-12-08", end_date: "2026-12-09" })).toMatchObject({ days: [] });
   });
 
   it("wraps the activity list with the upload time", async () => {
@@ -569,6 +588,59 @@ describe("chart tools", () => {
     expect(chart.history_start).toBe("2026-12-01");
     expect(chart.days.map((day) => day.date)).toEqual([YESTERDAY, TODAY]);
     expect(chart.days[0]?.fitness_ctl).toBeGreaterThan(0);
+  });
+
+  it("plot the fitness, fatigue and form that get_training_load reports for the same day", async () => {
+    freezeMadridEvening();
+    const datesBetween = (url: URL): string[] =>
+      eachDate({ start: url.searchParams.get("startDate") ?? "", end: url.searchParams.get("endDate") ?? "" });
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({ data: datesBetween(url).map((calendarDate) => ({ calendarDate, includesWellnessData: true })) });
+      }
+      if (url.pathname.startsWith("/activitylist-service")) {
+        return Response.json(
+          datesBetween(url).map((date) => ({
+            activityId: Number(date.replaceAll("-", "")),
+            startTimeGMT: `${date} 07:00:00`,
+            activityType: { typeKey: "running" },
+            activityTrainingLoad: date < "2026-08-01" ? 150 : 30,
+          })),
+        );
+      }
+      return Response.json([]);
+    });
+    const client = await connect();
+    const chart = await client.callTool({
+      name: "show_training_load_chart",
+      arguments: { start_date: "2026-09-07", end_date: TODAY },
+    });
+    const { days } = chart.structuredContent as { days: Record<string, unknown>[] };
+    expect(days).toHaveLength(92);
+    for (const day of [days[0], days[45]]) {
+      const { fitness_ctl, fatigue_atl, form_tsb } = await callJsonOn(client, "get_training_load", { date: day?.["date"] });
+      expect(day).toMatchObject({ fitness_ctl, fatigue_atl, form_tsb });
+    }
+  });
+
+  it("plot the end date alone, as get_training_load reports it, when the watch has recorded no day", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      if (url.pathname.startsWith("/activitylist-service")) {
+        return Response.json([
+          { activityId: 1, startTimeGMT: `${TODAY} 07:00:00`, activityType: { typeKey: "cycling" }, activityTrainingLoad: 80 },
+        ]);
+      }
+      return Response.json([]);
+    });
+    const client = await connect();
+    const chart = await client.callTool({ name: "show_training_load_chart", arguments: {} });
+    const { fitness_ctl, fatigue_atl, form_tsb } = await callJsonOn(client, "get_training_load", {});
+    expect(chart.structuredContent).toMatchObject({
+      history_start: TODAY,
+      days: [{ date: TODAY, load: 80, fitness_ctl, fatigue_atl, form_tsb }],
+    });
   });
 
   it("refuse a range that ends after today", async () => {
