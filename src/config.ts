@@ -21,6 +21,11 @@ export function garminKeyExpiryPath(): string {
   return join(requiredEnv("GARMIN_MCP_DATA_DIR"), "garmin-key-expiry");
 }
 
+export function syncMonitorUrl(): URL | undefined {
+  const value = process.env.GARMIN_MCP_SYNC_MONITOR_URL;
+  return value === undefined || value === "" ? undefined : new URL(value);
+}
+
 export type ServerConfig = {
   port: number;
   publicUrl: URL;
