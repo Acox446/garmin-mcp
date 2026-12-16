@@ -87,13 +87,14 @@ export async function readableAnalysis(data: GarminData, id: number): Promise<Ru
 async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   const analyses = new Map<number, RunAnalysis | null>();
   const missing: number[] = [];
+  let unreadable = 0;
   for (const run of runs) {
-    const cached = data.cachedActivityFile(run.activityId);
-    if (cached === null) missing.push(run.activityId);
-    else analyses.set(run.activityId, cached.analysis);
+    const { file, fileError } = data.cachedActivityFileState(run.activityId);
+    if (file !== null) analyses.set(run.activityId, file.analysis);
+    else if (fileError !== null) unreadable++;
+    else missing.push(run.activityId);
   }
   const toDownload = missing.slice(-MAX_FILE_DOWNLOADS_PER_CALL).reverse();
-  let unreadable = 0;
   for (let index = 0; index < toDownload.length; index += FILE_DOWNLOAD_CONCURRENCY) {
     await Promise.all(
       toDownload.slice(index, index + FILE_DOWNLOAD_CONCURRENCY).map(async (id) => {

@@ -28,6 +28,19 @@ describe("GarminData.daily", () => {
   });
 });
 
+describe("GarminData.daily on a day read again", () => {
+  it("drops a record that Garmin no longer returns", async () => {
+    freezeMadridEvening();
+    let nights = [{ calendarDate: YESTERDAY, sleepTimeSeconds: 27_000 }];
+    stubGarmin(() => Response.json(nights));
+    const data = garminData();
+    const range = { start: YESTERDAY, end: TODAY };
+    expect(await data.daily("sleep", range)).toHaveLength(1);
+    nights = [];
+    expect(await data.daily("sleep", range, true)).toEqual([]);
+  });
+});
+
 describe("GarminData.heartRateZones", () => {
   it("asks Garmin once for zones fetched or being fetched less than a minute ago, again after a minute, and again after a failure", async () => {
     freezeMadridEvening();

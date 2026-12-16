@@ -7,7 +7,7 @@ import {
   localToday,
   type DateRange,
 } from "./dates.js";
-import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
+import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
@@ -22,6 +22,12 @@ import {
 } from "./store.js";
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
+
+function unreadableFile(id: number, reason: string): Error {
+  return new Error(
+    `Garmin's file for activity ${String(id)} cannot be read (${reason}), so its laps and run analysis are not available. This server will not download it again.`,
+  );
+}
 
 function clampToToday(range: DateRange): DateRange | null {
   const today = localToday();
@@ -80,12 +86,27 @@ export class GarminData {
     return this.store.activity(id)?.file ?? null;
   }
 
+  cachedActivityFileState(id: number): Pick<StoredActivity, "file" | "fileError"> {
+    return this.store.activity(id) ?? { file: null, fileError: null };
+  }
+
   async activityFile(id: number): Promise<ParsedActivityFile> {
     const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
     if (stored.file !== null) return stored.file;
-    const file = parseActivityFile(await this.client.activityFile(id));
+    if (stored.fileError !== null) throw unreadableFile(id, stored.fileError);
+    const file = this.#parseActivityFile(id, await this.client.activityFile(id));
     this.store.setActivityFile(id, file, Date.now());
     return file;
+  }
+
+  #parseActivityFile(id: number, zip: Uint8Array): ParsedActivityFile {
+    try {
+      return parseActivityFile(zip);
+    } catch (error) {
+      if (!(error instanceof UnreadableActivityFile)) throw error;
+      this.store.setActivityFileError(id, error.message);
+      throw unreadableFile(id, error.message);
+    }
   }
 
   async daily<K extends DailyKind>(kind: K, range: DateRange, force = false): Promise<DailyRecord<K>[]> {
@@ -93,6 +114,18 @@ export class GarminData {
     if (clamped === null) return [];
     await this.#refresh(kind, clamped, force, (chunk) => this.#fetchDaily(kind, chunk));
     return this.store.dailyBetween(kind, clamped);
+  }
+
+  async refresh(range: DateRange): Promise<Record<FetchKind, number>> {
+    const activities = await this.activities(range, true);
+    this.store.forgetDetailsAndFileErrors(range);
+    return {
+      activities: activities.length,
+      sleep: (await this.daily("sleep", range, true)).length,
+      hrv: (await this.daily("hrv", range, true)).length,
+      daily_summary: (await this.daily("daily_summary", range, true)).length,
+      vo2max: (await this.daily("vo2max", range, true)).length,
+    };
   }
 
   async watchDataThrough(force = false): Promise<string | null> {
@@ -148,20 +181,22 @@ export class GarminData {
   async #fetchDaily(kind: DailyKind, range: DateRange): Promise<void> {
     switch (kind) {
       case "sleep":
-        this.store.upsertDaily(kind, (await this.client.sleep(range)).map((data) => ({ date: data.calendarDate, data })));
+        this.store.replaceDaily(kind, range, (await this.client.sleep(range)).map((data) => ({ date: data.calendarDate, data })));
         return;
       case "hrv":
-        this.store.upsertDaily(kind, (await this.client.hrv(range)).map((data) => ({ date: data.calendarDate, data })));
+        this.store.replaceDaily(kind, range, (await this.client.hrv(range)).map((data) => ({ date: data.calendarDate, data })));
         return;
       case "daily_summary":
-        this.store.upsertDaily(
+        this.store.replaceDaily(
           kind,
+          range,
           (await this.client.dailySummaries(range)).map((data) => ({ date: data.calendarDate, data })),
         );
         return;
       case "vo2max":
-        this.store.upsertDaily(
+        this.store.replaceDaily(
           kind,
+          range,
           (await this.client.vo2max(range)).flatMap((data) => {
             const date = data.generic?.calendarDate ?? data.cycling?.calendarDate;
             return date === undefined ? [] : [{ date, data }];

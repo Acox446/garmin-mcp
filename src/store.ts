@@ -26,6 +26,7 @@ export type FetchKind = DailyKind | "activities";
 export type StoredActivity = {
   summary: SummarizedActivity;
   file: ParsedActivityFile | null;
+  fileError: string | null;
 };
 
 const FINALITY_LAG_DAYS = 7;
@@ -54,7 +55,13 @@ export type NewestDates = Record<"activity" | DailyKind, string | null>;
 
 const HAS_WATCH_DATA = "json_extract(data, '$.includesWellnessData') = 1";
 
-type ActivityRow = { summary: string; laps: string | null; analysis: string | null; file_parsed_at: number | null };
+type ActivityRow = {
+  summary: string;
+  laps: string | null;
+  analysis: string | null;
+  file_parsed_at: number | null;
+  file_error: string | null;
+};
 
 export class Store {
   constructor(private readonly db: Db) {}
@@ -88,7 +95,9 @@ export class Store {
 
   activity(id: number): StoredActivity | undefined {
     const row = this.db
-      .prepare<[number], ActivityRow>("SELECT summary, laps, analysis, file_parsed_at FROM activities WHERE id = ?")
+      .prepare<[number], ActivityRow>(
+        "SELECT summary, laps, analysis, file_parsed_at, file_error FROM activities WHERE id = ?",
+      )
       .get(id);
     if (row === undefined) return undefined;
     return {
@@ -97,6 +106,7 @@ export class Store {
         row.file_parsed_at === null || row.laps === null || row.analysis === null
           ? null
           : { laps: JSON.parse(row.laps) as Lap[], analysis: JSON.parse(row.analysis) as RunAnalysis | null },
+      fileError: row.file_error,
     };
   }
 
@@ -113,7 +123,7 @@ export class Store {
   activityIdsToParse({ start, end }: DateRange): number[] {
     const rows = this.db
       .prepare<[string, string], { id: number; summary: string }>(
-        "SELECT id, summary FROM activities WHERE file_parsed_at IS NULL AND start_date BETWEEN ? AND ? ORDER BY start_date, id",
+        "SELECT id, summary FROM activities WHERE file_parsed_at IS NULL AND file_error IS NULL AND start_date BETWEEN ? AND ? ORDER BY start_date, id",
       )
       .all(start, end);
     return rows
@@ -129,16 +139,28 @@ export class Store {
 
   setActivityFile(id: number, file: ParsedActivityFile, parsedAt: number): void {
     this.db
-      .prepare("UPDATE activities SET laps = ?, analysis = ?, file_parsed_at = ? WHERE id = ?")
+      .prepare("UPDATE activities SET laps = ?, analysis = ?, file_parsed_at = ?, file_error = NULL WHERE id = ?")
       .run(JSON.stringify(file.laps), JSON.stringify(file.analysis), parsedAt, id);
   }
 
-  upsertDaily<K extends DailyKind>(kind: K, records: { date: string; data: DailyRecord<K> }[]): void {
+  setActivityFileError(id: number, error: string): void {
+    this.db.prepare("UPDATE activities SET file_error = ? WHERE id = ?").run(error, id);
+  }
+
+  forgetDetailsAndFileErrors({ start, end }: DateRange): void {
+    this.db
+      .prepare("UPDATE activities SET detail = NULL, detail_fetched_at = NULL, file_error = NULL WHERE start_date BETWEEN ? AND ?")
+      .run(start, end);
+  }
+
+  replaceDaily<K extends DailyKind>(kind: K, { start, end }: DateRange, records: { date: string; data: DailyRecord<K> }[]): void {
+    const remove = this.db.prepare("DELETE FROM daily_records WHERE kind = ? AND date BETWEEN ? AND ?");
     const upsert = this.db.prepare(`
       INSERT INTO daily_records (kind, date, data) VALUES (?, ?, ?)
       ON CONFLICT (kind, date) DO UPDATE SET data = excluded.data
     `);
     this.db.transaction(() => {
+      remove.run(kind, start, end);
       for (const { date, data } of records) upsert.run(kind, date, JSON.stringify(data));
     })();
   }

@@ -147,13 +147,14 @@ describe("server_status", () => {
     const db = openDatabase(":memory:");
     const store = new Store(db);
     store.replaceActivities({ start: "2026-11-01", end: TODAY }, [activity(1, "2026-11-03", "running"), activity(2, YESTERDAY, "running")]);
-    store.upsertDaily("daily_summary", [
+    const cached = { start: "2026-11-01", end: TODAY };
+    store.replaceDaily("daily_summary", cached, [
       { date: "2026-11-01", data: { calendarDate: "2026-11-01", includesWellnessData: false } },
       { date: "2026-11-02", data: dailySummary("2026-11-02") },
       { date: YESTERDAY, data: dailySummary(YESTERDAY) },
     ]);
-    store.upsertDaily("sleep", [{ date: TODAY, data: sleepNight(TODAY) }]);
-    store.upsertDaily("hrv", [{ date: YESTERDAY, data: { calendarDate: YESTERDAY, lastNightAvg: 52 } }]);
+    store.replaceDaily("sleep", cached, [{ date: TODAY, data: sleepNight(TODAY) }]);
+    store.replaceDaily("hrv", cached, [{ date: YESTERDAY, data: { calendarDate: YESTERDAY, lastNightAvg: 52 } }]);
     store.recordSyncRun({ startedAt: SYNC_STARTED, finishedAt: SYNC_FINISHED, failures: 0, error: null });
     return db;
   }
