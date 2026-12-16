@@ -317,7 +317,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get training load",
       description:
-        `Call when the user asks about fitness, fatigue, form or whether load is rising too fast. Returns for one day, from the Garmin training load of all activities: history_days, fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load and intensity split, and notes on numbers that need more history. detail "full" adds the last 14 days' load and a method string with the formulas. Defaults to today. To show it over time, use show_training_load_chart.`,
+        `Call when the user asks about fitness, fatigue, form or whether load is rising too fast. Returns for one day, from the Garmin training load of all activities: history_days, fitness (CTL), fatigue (ATL), form (TSB), 7-day ramp, acute:chronic ratio with a load-spike flag, monotony and strain, 7- and 28-day load and intensity split, and notes on numbers that need more history. detail "full" adds the last 14 days' load and a method string with the formulas. Defaults to today; today is counted once it has an activity with training load, and until then the figures run through yesterday. To show it over time, use show_training_load_chart.`,
       inputSchema: analysisInput,
       annotations: READ_ONLY,
     },

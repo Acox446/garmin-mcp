@@ -1,4 +1,4 @@
-import { dailyLoad, trainingLoad } from "./analytics/load.js";
+import { loadOnDay, trainingLoad } from "./analytics/load.js";
 import { READINESS_WINDOW_DAYS, readiness } from "./analytics/readiness.js";
 import {
   isAnalysableRun,
@@ -11,7 +11,7 @@ import type { GarminData } from "./data.js";
 import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
-import { addDays, eachDate, within, type DateRange } from "./dates.js";
+import { addDays, eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import { restingHr } from "./metrics.js";
 
 const LOOKBACK_DAYS = 180;
@@ -25,9 +25,16 @@ export async function historyStart(data: GarminData, asOf: string): Promise<stri
   return days.find((day) => day.includesWellnessData)?.calendarDate ?? asOf;
 }
 
+function loadThrough(asOf: string, activities: SummarizedActivity[]): string {
+  const hasLoad = activities.some(
+    (activity) => localDateOfGarminGmt(activity.startTimeGMT) === asOf && (activity.activityTrainingLoad ?? 0) > 0,
+  );
+  return asOf === localToday() && !hasLoad ? addDays(asOf, -1) : asOf;
+}
+
 export async function trainingLoadReport(data: GarminData, asOf: string) {
   const [activities, start] = await Promise.all([data.activities(lookback(asOf)), historyStart(data, asOf)]);
-  return trainingLoad({ asOf, historyStart: start, activities });
+  return trainingLoad({ asOf, loadThrough: loadThrough(asOf, activities), historyStart: start, activities });
 }
 
 export function trainingLoadSummary(report: Awaited<ReturnType<typeof trainingLoadReport>>) {
@@ -45,7 +52,8 @@ export async function dailyLoadReport(data: GarminData, range: DateRange) {
     history_start: endHistoryStart,
     days: eachDate(range).flatMap((asOf) => {
       const start = asOf === range.end ? endHistoryStart : historyStartFor(asOf);
-      return start === undefined ? [] : dailyLoad({ asOf, historyStart: start, activities }).slice(-1);
+      if (start === undefined) return [];
+      return [loadOnDay({ asOf, loadThrough: loadThrough(asOf, activities), historyStart: start, activities })];
     }),
   };
 }

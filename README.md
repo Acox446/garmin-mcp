@@ -103,7 +103,7 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 
 | Tool | Returns |
 | --- | --- |
-| `get_training_load(date?, detail?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split; in full also the last 14 days of load |
+| `get_training_load(date?, detail?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split; in full also the last 14 days of load. Today is counted once it has an activity with training load; until then the figures run through yesterday, so a morning answer does not treat today as a rest day |
 | `get_readiness(date?, detail?)` | Green/amber/red verdict with each flag's rule, personal baselines, sleep debt and regularity, illness watch |
 | `get_running_performance(date?, detail?)` | Best efforts, VDOT and where it came from, race predictions, training paces, efficiency/decoupling of the latest runs (every run in full), gap to each upcoming race goal |
 
@@ -280,7 +280,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 - **One user:** one Garmin account and one allowed GitHub account per deployment.
 - **Garmin's own race predictor, training readiness and training status** are not in the Personal API, so the server computes its own estimates. They will not match the watch exactly.
 - **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle. Comparisons and trends give a change only when both periods have data, and a trend's slope needs at least 5 days with a value. They leave out the days before the first day with any data, a day of watch data or an activity, whichever comes first, and say so in a note.
-- **Today is not over.** Comparisons and trends count today's training as partial and leave today out of step, stress and Body Battery averages.
+- **Today is not over.** Comparisons and trends count today's training as partial and leave today out of step, stress and Body Battery averages. Training load leaves today out until it has an activity with training load, so on a rest day the figures only move once the day is over.
 - **The key's expiry date is typed in by hand.** Garmin does not report it, so the warnings are only as good as the date recorded.
 - **The OAuth server is deprecated upstream.** It is built on `@modelcontextprotocol/server-legacy`, which is frozen, and has to be replaced before MCP SDK v3.
 

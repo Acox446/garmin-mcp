@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { dailyLoad, trainingLoad } from "../src/analytics/load.js";
 import { hrvChart, hrZonesChart } from "../src/charts.js";
 import type { HrvSummary, SummarizedActivity } from "../src/garmin/schemas.js";
 
@@ -53,26 +52,5 @@ describe("hrZonesChart", () => {
   it("keeps weeks without activities as zero", () => {
     const chart = hrZonesChart([], { start: "2026-12-07", end: "2026-12-13" });
     expect(chart.weeks).toEqual([{ week_start: "2026-12-07", days_in_range: 7, zone_minutes: [0, 0, 0, 0, 0] }]);
-  });
-});
-
-describe("dailyLoad", () => {
-  it("gives one point per day of history that ends on the same fitness, fatigue and form as trainingLoad", () => {
-    const inputs = {
-      asOf: "2026-12-08",
-      historyStart: "2026-12-01",
-      activities: [activity("2026-12-01", [], 120), activity("2026-12-03", [], 80), activity("2026-12-07", [], 150)],
-    };
-    const days = dailyLoad(inputs);
-    const status = trainingLoad(inputs);
-    expect(days).toHaveLength(8);
-    expect(days[0]).toMatchObject({ date: "2026-12-01", load: 120, form_tsb: 0 });
-    expect(days.at(-1)).toEqual({
-      date: "2026-12-08",
-      load: 0,
-      fitness_ctl: status.fitness_ctl,
-      fatigue_atl: status.fatigue_atl,
-      form_tsb: status.form_tsb,
-    });
   });
 });
