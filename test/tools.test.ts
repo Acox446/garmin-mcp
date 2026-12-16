@@ -307,7 +307,7 @@ describe("analytics tools on a new account", () => {
       return Response.json([]);
     });
     const load = await callJson("get_training_load", {});
-    expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 2, fitness_ctl: 0 });
+    expect(load).toMatchObject({ as_of: TODAY, history_start: YESTERDAY, history_days: 1, fitness_ctl: 0 });
     const readiness = await callJson("get_readiness", { date: TODAY });
     expect(readiness).toMatchObject({ as_of: TODAY, verdict: "insufficient_data", flags: [] });
   });
@@ -378,7 +378,7 @@ describe("detail levels", () => {
     freezeMadridEvening();
     stubFullDays();
     const { last_14_days, method: loadMethod, ...load } = await callJson("get_training_load", { detail: "full" });
-    expect(last_14_days).toHaveLength(2);
+    expect(last_14_days).toHaveLength(1);
     expect(loadMethod).toEqual(expect.any(String));
     expect(await callJson("get_training_load", {})).toEqual(load);
     const { method: readinessMethod, ...readiness } = await callJson("get_readiness", { detail: "full" });
@@ -648,6 +648,54 @@ describe("chart tools", () => {
       const { fitness_ctl, fatigue_atl, form_tsb } = await callJsonOn(client, "get_training_load", { date: day?.["date"] });
       expect(day).toMatchObject({ fitness_ctl, fatigue_atl, form_tsb });
     }
+  });
+
+  it("leave today out of the load figures until it has training load, count past rest days, and plot today as get_training_load reports it", async () => {
+    freezeMadridEvening();
+    const session = (date: string) => ({
+      activityId: Number(date.replaceAll("-", "")),
+      startTimeGMT: `${date} 07:00:00`,
+      activityType: { typeKey: "running" },
+      activityTrainingLoad: 100,
+    });
+    let trainedToday = false;
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({ data: [{ calendarDate: "2026-12-01", includesWellnessData: true }] });
+      }
+      if (url.pathname.startsWith("/activitylist-service")) {
+        const walk = { ...session(TODAY), activityId: 1, activityTrainingLoad: null };
+        return Response.json([session("2026-12-01"), session(YESTERDAY), walk, ...(trainedToday ? [session(TODAY)] : [])]);
+      }
+      return Response.json([]);
+    });
+    const figures = ({ fitness_ctl, fatigue_atl, load_7d }: Record<string, unknown>) => ({ fitness_ctl, fatigue_atl, load_7d });
+
+    const resting = await connect();
+    const today = await callJsonOn(resting, "get_training_load", {});
+    expect(figures(today)).toEqual(figures(await callJsonOn(resting, "get_training_load", { date: YESTERDAY })));
+    expect(today).toMatchObject({ as_of: TODAY, history_days: 6 });
+    expect((today["notes"] as string[]).join(" ")).toMatch(/has no training load yet/);
+
+    const restDay = await callJsonOn(resting, "get_training_load", { date: "2026-12-03" });
+    const dayBefore = await callJsonOn(resting, "get_training_load", { date: "2026-12-02" });
+    expect(restDay).toMatchObject({ history_days: 3 });
+    expect(restDay["fatigue_atl"]).toBeLessThan(dayBefore["fatigue_atl"] as number);
+    expect((restDay["notes"] as string[]).join(" ")).not.toMatch(/has no training load yet/);
+    const chart = await resting.callTool({ name: "show_training_load_chart", arguments: { start_date: YESTERDAY, end_date: TODAY } });
+    const { days } = chart.structuredContent as { days: Record<string, unknown>[] };
+    expect(days[1]).toEqual({
+      date: TODAY,
+      load: 0,
+      fitness_ctl: today["fitness_ctl"],
+      fatigue_atl: today["fatigue_atl"],
+      form_tsb: today["form_tsb"],
+    });
+
+    trainedToday = true;
+    const trained = await callJsonOn(await connect(), "get_training_load", {});
+    expect(trained).toMatchObject({ history_days: 7, load_7d: 300 });
+    expect((trained["notes"] as string[]).join(" ")).not.toMatch(/has no training load yet/);
   });
 
   it("plot the end date alone, as get_training_load reports it, when the watch has recorded no day", async () => {
