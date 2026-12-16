@@ -483,7 +483,7 @@ describe("get_running_performance with activity files to download", () => {
     const laps = await client.callTool({ name: "get_activity_laps", arguments: { id: 1000 } });
     expect(laps.isError).toBe(true);
     const [lapsError] = laps.content as { text: string }[];
-    expect(lapsError?.text).toMatch(/file for activity 1000 cannot be read.*will not help/);
+    expect(lapsError?.text).toMatch(/file for activity 1000 cannot be read.*will not download it again/);
     expect(garmin.downloads()).toBe(1);
   });
 

@@ -7,7 +7,7 @@ import {
   localToday,
   type DateRange,
 } from "./dates.js";
-import { parseActivityFile, type ParsedActivityFile } from "./fit.js";
+import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
@@ -22,6 +22,12 @@ import {
 } from "./store.js";
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
+
+function unreadableFile(id: number, reason: string): Error {
+  return new Error(
+    `Garmin's file for activity ${String(id)} cannot be read (${reason}), so its laps and run analysis are not available. This server will not download it again.`,
+  );
+}
 
 function clampToToday(range: DateRange): DateRange | null {
   const today = localToday();
@@ -80,14 +86,14 @@ export class GarminData {
     return this.store.activity(id)?.file ?? null;
   }
 
-  hasUnreadableActivityFile(id: number): boolean {
-    return (this.store.activity(id)?.fileError ?? null) !== null;
+  cachedActivityFileState(id: number): Pick<StoredActivity, "file" | "fileError"> {
+    return this.store.activity(id) ?? { file: null, fileError: null };
   }
 
   async activityFile(id: number): Promise<ParsedActivityFile> {
     const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
     if (stored.file !== null) return stored.file;
-    if (stored.fileError !== null) throw new Error(stored.fileError);
+    if (stored.fileError !== null) throw unreadableFile(id, stored.fileError);
     const file = this.#parseActivityFile(id, await this.client.activityFile(id));
     this.store.setActivityFile(id, file, Date.now());
     return file;
@@ -97,10 +103,9 @@ export class GarminData {
     try {
       return parseActivityFile(zip);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      const message = `Garmin's file for activity ${String(id)} cannot be read (${reason}), so its laps and run analysis are not available. Asking again will not help.`;
-      this.store.setActivityFileError(id, message);
-      throw new Error(message, { cause: error });
+      if (!(error instanceof UnreadableActivityFile)) throw error;
+      this.store.setActivityFileError(id, error.message);
+      throw unreadableFile(id, error.message);
     }
   }
 

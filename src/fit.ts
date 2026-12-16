@@ -83,8 +83,18 @@ function lapsFrom(messages: FitMessages): Lap[] {
 
 export type ParsedActivityFile = { laps: Lap[]; analysis: RunAnalysis | null };
 
+export class UnreadableActivityFile extends Error {}
+
+function messagesFromZip(zip: Uint8Array): FitMessages {
+  try {
+    return decode(fitFromZip(zip));
+  } catch (error) {
+    throw new UnreadableActivityFile(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
 export function parseActivityFile(zip: Uint8Array): ParsedActivityFile {
-  const messages = decode(fitFromZip(zip));
+  const messages = messagesFromZip(zip);
   return { laps: lapsFrom(messages), analysis: analysisFrom(messages) };
 }
 

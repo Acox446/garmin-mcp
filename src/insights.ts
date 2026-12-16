@@ -82,9 +82,9 @@ async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
   const missing: number[] = [];
   let unreadable = 0;
   for (const run of runs) {
-    const cached = data.cachedActivityFile(run.activityId);
-    if (cached !== null) analyses.set(run.activityId, cached.analysis);
-    else if (data.hasUnreadableActivityFile(run.activityId)) unreadable++;
+    const { file, fileError } = data.cachedActivityFileState(run.activityId);
+    if (file !== null) analyses.set(run.activityId, file.analysis);
+    else if (fileError !== null) unreadable++;
     else missing.push(run.activityId);
   }
   const toDownload = missing.slice(-MAX_FILE_DOWNLOADS_PER_CALL).reverse();
