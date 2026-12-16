@@ -27,38 +27,43 @@ const ZIP_ACCEPT = "application/zip, application/x-zip-compressed, application/o
 const RATE_LIMITED_STATUS = 429;
 const SERVER_ERROR_STATUS = 500;
 
-function apiErrorMessage(status: number, method: string, path: string, body: string): string {
-  if (status === RATE_LIMITED_STATUS) {
-    return "Garmin is limiting how often this server may ask for data (HTTP 429). Wait a few minutes before asking for Garmin data again.";
-  }
-  if (status >= SERVER_ERROR_STATUS) {
-    return `Garmin had a problem answering ${path} (HTTP ${String(status)}); the fault is on Garmin's side, not this server. Try again in a few minutes.`;
-  }
-  return `Garmin ${method} ${path} failed with HTTP ${String(status)}: ${body.slice(0, 300)}`;
-}
+export class GarminTemporarilyUnavailable extends Error {}
 
 class GarminApiError extends Error {
   constructor(
     readonly status: number,
-    method: string,
-    path: string,
-    body: string,
+    message: string,
   ) {
-    super(apiErrorMessage(status, method, path, body));
+    super(message);
   }
+}
+
+function apiError(status: number, method: string, path: string, body: string): Error {
+  if (status === RATE_LIMITED_STATUS) {
+    return new GarminTemporarilyUnavailable(
+      "Garmin is limiting how often this server may ask for data (HTTP 429). Wait a few minutes before asking for Garmin data again.",
+    );
+  }
+  if (status >= SERVER_ERROR_STATUS) {
+    return new GarminTemporarilyUnavailable(
+      `Garmin had a problem answering ${path} (HTTP ${String(status)}); the fault is on Garmin's side, not this server. Try again in a few minutes.`,
+    );
+  }
+  return new GarminApiError(status, `Garmin ${method} ${path} failed with HTTP ${String(status)}: ${body.slice(0, 300)}`);
 }
 
 function fetchFailure(error: unknown): unknown {
   if (error instanceof DOMException && error.name === "TimeoutError") {
-    return new Error(
+    return new GarminTemporarilyUnavailable(
       `Garmin did not answer within ${String(REQUEST_TIMEOUT_MS / 1000)} seconds. This is usually temporary; try again in a minute.`,
       { cause: error },
     );
   }
   if (error instanceof TypeError) {
-    return new Error("Garmin could not be reached (network error). This is usually temporary; try again in a minute.", {
-      cause: error,
-    });
+    return new GarminTemporarilyUnavailable(
+      "Garmin could not be reached (network error). This is usually temporary; try again in a minute.",
+      { cause: error },
+    );
   }
   return error;
 }
@@ -98,6 +103,10 @@ export class GarminClient {
   #token: Promise<BearerToken> | undefined;
 
   constructor(private readonly readApiKey: () => Promise<string>) {}
+
+  async signIn(): Promise<void> {
+    await this.#bearerToken();
+  }
 
   async searchActivities(range: DateRange): Promise<SummarizedActivity[]> {
     const activities: SummarizedActivity[] = [];
@@ -219,7 +228,7 @@ export class GarminClient {
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const headers = { Accept: accept, Authorization: `Bearer ${await this.#bearerToken()}` };
     return callGarmin(url, { headers }, async (response) => {
-      if (!response.ok) throw new GarminApiError(response.status, "GET", path, await response.text());
+      if (!response.ok) throw apiError(response.status, "GET", path, await response.text());
       return read(response);
     });
   }
@@ -243,7 +252,7 @@ export class GarminClient {
           `Garmin rejected the personal API key (HTTP ${String(response.status)}); it has probably expired or been revoked. Create a new key and store it with scripts/set-garmin-key.sh on the Mac mini.`,
         );
       }
-      if (!response.ok) throw new GarminApiError(response.status, "POST", TOKEN_PATH, await response.text());
+      if (!response.ok) throw apiError(response.status, "POST", TOKEN_PATH, await response.text());
       return response.text();
     });
     const value = text.trim();

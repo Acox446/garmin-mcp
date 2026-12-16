@@ -8,6 +8,11 @@ if [[ ! -f "$project/scripts/deploy.env" ]]; then
 fi
 source "$project/scripts/deploy.env"
 
+if [[ -n "${SYNC_MONITOR_URL:-}" && ! "$SYNC_MONITOR_URL" =~ '^https://[A-Za-z0-9._~/-]+$' ]]; then
+  echo "SYNC_MONITOR_URL must be an https:// address made of letters, digits and . _ ~ / - only." >&2
+  exit 1
+fi
+
 for tool in node cloudflared; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed; see the README requirements." >&2; exit 1; }
 done
@@ -28,7 +33,7 @@ install_agent() {
   sed -e "s|__NODE__|$node_bin|g" -e "s|__CLOUDFLARED__|$cloudflared_bin|g" \
     -e "s|__PROJECT__|$project|g" -e "s|__HOME__|$HOME|g" -e "s|__PORT__|$PORT|g" -e "s|__TUNNEL_NAME__|$TUNNEL_NAME|g" \
     -e "s|__PUBLIC_URL__|https://$PUBLIC_HOSTNAME|g" -e "s|__GITHUB_USER_ID__|$GITHUB_USER_ID|g" \
-    -e "s|__LABEL__|$label|g" -e "s|__TIME_ZONE__|$TIME_ZONE|g" \
+    -e "s|__LABEL__|$label|g" -e "s|__TIME_ZONE__|$TIME_ZONE|g" -e "s|__SYNC_MONITOR_URL__|${SYNC_MONITOR_URL:-}|g" \
     "launchd/$name.plist" > "$agents/$label.plist"
   plutil -lint "$agents/$label.plist" >/dev/null
   launchctl bootout "$domain/$label" 2>/dev/null || true

@@ -15,13 +15,25 @@ function at(date: string): void {
   vi.setSystemTime(new Date(`${date}T03:30:00Z`));
 }
 
-type Account = { activities: ReturnType<typeof activity>[]; hrvNights?: string[]; broken?: string };
+type Account = {
+  activities: ReturnType<typeof activity>[];
+  hrvNights?: string[];
+  broken?: string[];
+  brokenStatus?: number;
+  recoversAfter?: number;
+};
 
 let downloads = 0;
+let sleepRequests: string[] = [];
+let waits: number[] = [];
 
-function stubAccount({ activities, hrvNights = [], broken }: Account): void {
+function stubAccount({ activities, hrvNights = [], broken = [], brokenStatus = 503, recoversAfter = Infinity }: Account): void {
+  let refusals = 0;
   stubGarmin((url) => {
-    if (broken !== undefined && url.pathname.startsWith(broken)) return new Response("down", { status: 503 });
+    if (url.pathname.startsWith("/sleep-service")) sleepRequests.push(url.searchParams.get("startDate") ?? "");
+    if (broken.some((path) => url.pathname.startsWith(path)) && refusals++ < recoversAfter) {
+      return new Response("down", { status: brokenStatus });
+    }
     if (url.pathname.startsWith("/download-service")) {
       downloads++;
       return new Response("not an archive");
@@ -41,27 +53,96 @@ function stubAccount({ activities, hrvNights = [], broken }: Account): void {
 }
 
 function sync(store: Store): Promise<string[]> {
-  return nightlySync(store, new GarminClient(() => Promise.resolve("key")), () => undefined);
+  waits = [];
+  return nightlySync(
+    store,
+    new GarminClient(() => Promise.resolve("key")),
+    () => undefined,
+    (milliseconds) => {
+      waits.push(milliseconds);
+      return Promise.resolve();
+    },
+  );
 }
 
 const firstRun = activity(1, "2026-12-01", "running", { manualActivity: true });
 
 describe("nightlySync", () => {
-  it("covers every day since the last sync that completed, including the days of one Garmin interrupted", async () => {
+  it("covers every day since the last sync that read everything, including the days of one Garmin interrupted", async () => {
     const store = new Store(openDatabase(":memory:"));
-    const account = { activities: [firstRun], hrvNights: ["2026-12-03"] };
+    const account = { activities: [firstRun] };
     stubAccount(account);
     at("2026-12-02");
     await sync(store);
 
-    stubAccount({ ...account, broken: "/sleep-service" });
+    stubAccount({ ...account, broken: ["/sleep-service"] });
     at("2026-12-04");
-    await expect(sync(store)).rejects.toThrow(/HTTP 503/);
+    expect(await sync(store)).toEqual([expect.stringMatching(/^sleep: .*HTTP 503/)]);
 
     stubAccount(account);
+    sleepRequests = [];
     at("2026-12-08");
-    await sync(store);
-    expect(store.dailyBetween("hrv", { start: "2026-12-01", end: "2026-12-08" })).toMatchObject([{ calendarDate: "2026-12-03" }]);
+    expect(await sync(store)).toEqual([]);
+    expect(sleepRequests).toEqual(["2026-12-02"]);
+  });
+
+  it("still reads the other data types on a night Garmin fails for one of them", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun], hrvNights: ["2026-12-02"], broken: ["/sleep-service"] });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([expect.stringMatching(/^sleep: /)]);
+    expect(store.dailyBetween("hrv", { start: "2026-12-01", end: "2026-12-02" })).toMatchObject([{ calendarDate: "2026-12-02" }]);
+  });
+
+  it("asks Garmin again after a temporary failure and finishes without one", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun], broken: ["/sleep-service"], recoversAfter: 2 });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([]);
+    expect(waits).toEqual([30_000, 120_000]);
+  });
+
+  it("waits through one full set of retries a night, then asks for each remaining thing once", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun], broken: ["/sleep-service", "/hrv-service"] });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([expect.stringMatching(/^sleep: /), expect.stringMatching(/^hrv: /)]);
+    expect(waits).toEqual([30_000, 120_000, 600_000]);
+  });
+
+  it("does not ask again after an answer that retrying cannot change", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun], broken: ["/sleep-service"], brokenStatus: 400 });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([expect.stringMatching(/^sleep: .*HTTP 400/)]);
+    expect(waits).toEqual([]);
+  });
+
+  it("stops at once, with Garmin's reason, when the API key is rejected", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    let requests = 0;
+    vi.stubGlobal("fetch", () => {
+      requests++;
+      return Promise.resolve(new Response("no", { status: 401 }));
+    });
+    at("2026-12-02");
+    await expect(sync(store)).rejects.toThrow(/rejected the personal API key/);
+    expect(requests).toBe(1);
+  });
+
+  it("asks again when Garmin fails temporarily while signing in", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun] });
+    const garmin = globalThis.fetch;
+    let refused = false;
+    vi.stubGlobal("fetch", (url: URL) => {
+      if (refused || !url.pathname.startsWith("/personalapitoken-service")) return garmin(url);
+      refused = true;
+      return Promise.resolve(new Response("down", { status: 503 }));
+    });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([]);
+    expect(waits).toEqual([30_000]);
   });
 
   it("reports an activity file it cannot read once, and does not download it again the next night", async () => {
@@ -78,7 +159,7 @@ describe("nightlySync", () => {
   it("tries an activity file again the next night when Garmin failed to send it", async () => {
     const store = new Store(openDatabase(":memory:"));
     const account = { activities: [activity(3, "2026-12-01", "running")] };
-    stubAccount({ ...account, broken: "/download-service" });
+    stubAccount({ ...account, broken: ["/download-service"] });
     at("2026-12-02");
     expect(await sync(store)).toEqual([expect.stringMatching(/^activity file 3: .*HTTP 503/)]);
     stubAccount(account);

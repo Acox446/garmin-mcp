@@ -40,7 +40,7 @@ Ask Claude things like:
 
 **Charts in the conversation.** HRV trend, training load (fitness, fatigue and form) and weekly time in heart-rate zones render as interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inside Claude, with hover details, a data table, and light and dark themes.
 
-**Built to be left running.** A local SQLite cache answers most calls without touching Garmin. A nightly sync keeps it current and, after a night it missed or could not finish, covers every day since the last one that completed; recent days stay live until Garmin stops changing them.
+**Built to be left running.** A local SQLite cache answers most calls without touching Garmin. A nightly sync keeps it current. When Garmin fails temporarily it asks again after 30 seconds, 2 minutes and 10 minutes; once one request has used all three waits, the rest of that night's run asks for each remaining thing once. A data type that still fails does not stop the others. After a night it missed or could not finish, it covers every day since the last one that read every data type; recent days stay live until Garmin stops changing them.
 
 ## How it works
 
@@ -172,7 +172,7 @@ The API key is exchanged for a short-lived bearer token at `/personalapitoken-se
    cd ~/services/garmin-mcp && npm ci
    cp scripts/deploy.env.example scripts/deploy.env
    ```
-2. **Fill in `scripts/deploy.env`.** It holds no secrets and is not tracked by git.
+2. **Fill in `scripts/deploy.env`.** It is not tracked by git and holds no credentials; `SYNC_MONITOR_URL` is the one value to keep to yourself.
 
    | Setting | Meaning |
    | --- | --- |
@@ -181,6 +181,7 @@ The API key is exchanged for a short-lived bearer token at `/personalapitoken-se
    | `TIME_ZONE` | IANA time zone that defines your days, e.g. `Europe/Madrid` |
    | `LABEL_PREFIX` | Prefix for the launchd labels, e.g. `com.yourname.garmin-mcp` |
    | `PORT`, `TUNNEL_NAME` | Local port and Cloudflare tunnel name |
+   | `SYNC_MONITOR_URL` | Optional. Ping address of a [healthchecks.io](https://healthchecks.io) check that emails you when the nightly sync fails or does not run; see [Operating](#operating). Leave empty for no alerts |
 
 3. **Garmin key.** Create a key at <https://connect.garmin.com/app/settings/personalApiToken> (it is shown only once and expires after at most a year), then run `scripts/set-garmin-key.sh`. The script checks the key against Garmin before storing it in the Keychain, then asks for the expiry date shown on Garmin's key page.
 4. **GitHub OAuth App.** At <https://github.com/settings/developers> → OAuth Apps → New OAuth App, set the homepage to `https://<PUBLIC_HOSTNAME>` and the callback to `https://<PUBLIC_HOSTNAME>/oauth/github/callback`. Generate a client secret, then run `scripts/set-github-oauth.sh`.
@@ -193,7 +194,7 @@ Re-run `scripts/install-services.sh` whenever you change `deploy.env` or upgrade
 
 ## Secrets
 
-No secret is stored in the repository, in environment files or in the launchd plists. They live in the login Keychain under the service `garmin-mcp`:
+No credential is stored in the repository, in environment files or in the launchd plists. The sync monitor's ping address, if you set one, is in `deploy.env` and the sync's plist: whoever has it can only send pings to your check. The credentials live in the login Keychain under the service `garmin-mcp`:
 
 | Account | Set with |
 | --- | --- |
@@ -231,7 +232,8 @@ curl http://127.0.0.1:<PORT>/healthz                                   # local h
 curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 401 + WWW-Authenticate
 ```
 
-- **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, unreadable files, error) in the database.
+- **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some data types or activity files, or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, number of failures, error) in the database.
+- **To hear about a failing sync,** create a check at healthchecks.io with a period of 1 day and a grace time of a few hours, put its ping address in `SYNC_MONITOR_URL`, re-run `scripts/install-services.sh` and run the sync once: a check that has never been pinged does not alert. The sync pings the address after a run with no failures and pings its `/fail` address after a run that stopped or could not read a data type or an activity file. The check emails you when a run fails and also when no ping arrives, which is how you learn that the Mac is off or waiting for a login. The pings carry no Garmin data. A ping that does not get through is logged and changes nothing else.
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
 - **After a reboot:** LaunchAgents start only when you log in, so the server, the tunnel and the sync stay down until you do. Enable automatic login if you can; with FileVault on, macOS does not allow it, and you have to log in at the Mac after every restart.
 - **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files. A file that is not a readable FIT recording is stored with the reason and not downloaded again until `refresh_data` is run for its day; a migration that should retry such files has to clear `file_error` as well.
@@ -247,6 +249,7 @@ npm run build       # server to dist/, chart view to dist/ui/charts.html
 
 To run the server or sync outside launchd, set:
 - `GARMIN_MCP_DATA_DIR` and `GARMIN_MCP_TIME_ZONE` (both commands);
+- optionally `GARMIN_MCP_SYNC_MONITOR_URL` (the sync);
 - `GARMIN_MCP_PORT`, `GARMIN_MCP_PUBLIC_URL` and `GARMIN_MCP_ALLOWED_GITHUB_USER_ID` (the server).
 
 The tests set the time zone to `Europe/Madrid` and stub every network call.
@@ -268,7 +271,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |
 | `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance, trend statistics (pure functions) |
 | `src/goals.ts` | Race goals |
-| `src/sync.ts`, `src/nightly-sync.ts` | Nightly sync and backfill: the launchd entry point and the steps it runs |
+| `src/sync.ts`, `src/nightly-sync.ts`, `src/monitor.ts` | Nightly sync and backfill: the launchd entry point, the steps it runs and the ping that reports each run |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates; setup and secret scripts |
 
 ## Limitations
