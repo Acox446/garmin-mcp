@@ -259,7 +259,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
         range,
         ...fresh,
         missing_dates: missingDates(range, new Set(nights.map((night) => night.calendarDate))),
-        days: hrvDays(nights, range),
+        days: hrvDays(nights, range).filter((day) => day.date <= localToday()),
       });
     },
   );

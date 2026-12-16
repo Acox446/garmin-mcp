@@ -89,7 +89,7 @@ export function registerChartTools(server: McpServer, data: GarminData, html: st
     {
       title: "Show training load chart",
       description:
-        `Call when the user wants to see how fitness, fatigue and form developed. Shows an interactive chart of daily Garmin training load with fitness (CTL), fatigue (ATL) and form (TSB), and returns the plotted numbers; fitness builds up from history_start, the first day with data in the 180 days before end_date. ${CHART_RANGE} For one day's status, use get_training_load.`,
+        `Call when the user wants to see how fitness, fatigue and form developed. Shows an interactive chart of daily Garmin training load with fitness (CTL), fatigue (ATL) and form (TSB), and returns the plotted numbers; each day's numbers equal get_training_load for that date, built up from the first day with watch data in the 180 days up to it; days before that first day are left out. history_start is that first day for end_date. ${CHART_RANGE} For one day's status, use get_training_load.`,
       inputSchema: pastRange,
       annotations: READ_ONLY,
       _meta: ui,

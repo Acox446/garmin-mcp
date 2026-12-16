@@ -11,7 +11,7 @@ import type { GarminData } from "./data.js";
 import type { RunAnalysis } from "./fit.js";
 import type { SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
-import { addDays, type DateRange } from "./dates.js";
+import { addDays, eachDate, within, type DateRange } from "./dates.js";
 import { restingHr } from "./metrics.js";
 
 const LOOKBACK_DAYS = 180;
@@ -36,10 +36,17 @@ export function trainingLoadSummary(report: Awaited<ReturnType<typeof trainingLo
 }
 
 export async function dailyLoadReport(data: GarminData, range: DateRange) {
-  const [activities, start] = await Promise.all([data.activities(lookback(range.end)), historyStart(data, range.end)]);
+  const history = { start: lookback(range.start).start, end: range.end };
+  const [activities, summaries] = await Promise.all([data.activities(history), data.daily("daily_summary", history)]);
+  const watchDates = summaries.filter((day) => day.includesWellnessData).map((day) => day.calendarDate);
+  const historyStartFor = (asOf: string) => watchDates.find((date) => within(lookback(asOf), date));
+  const endHistoryStart = historyStartFor(range.end) ?? range.end;
   return {
-    history_start: start,
-    days: dailyLoad({ asOf: range.end, historyStart: start, activities }).filter((day) => day.date >= range.start),
+    history_start: endHistoryStart,
+    days: eachDate(range).flatMap((asOf) => {
+      const start = asOf === range.end ? endHistoryStart : historyStartFor(asOf);
+      return start === undefined ? [] : dailyLoad({ asOf, historyStart: start, activities }).slice(-1);
+    }),
   };
 }
 
