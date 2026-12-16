@@ -267,7 +267,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |
 | `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance, trend statistics (pure functions) |
 | `src/goals.ts` | Race goals |
-| `src/sync.ts` | Nightly sync and backfill |
+| `src/sync.ts`, `src/nightly-sync.ts` | Nightly sync and backfill: the launchd entry point and the steps it runs |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates; setup and secret scripts |
 
 ## Limitations
