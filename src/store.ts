@@ -153,12 +153,14 @@ export class Store {
       .run(start, end);
   }
 
-  upsertDaily<K extends DailyKind>(kind: K, records: { date: string; data: DailyRecord<K> }[]): void {
+  replaceDaily<K extends DailyKind>(kind: K, { start, end }: DateRange, records: { date: string; data: DailyRecord<K> }[]): void {
+    const remove = this.db.prepare("DELETE FROM daily_records WHERE kind = ? AND date BETWEEN ? AND ?");
     const upsert = this.db.prepare(`
       INSERT INTO daily_records (kind, date, data) VALUES (?, ?, ?)
       ON CONFLICT (kind, date) DO UPDATE SET data = excluded.data
     `);
     this.db.transaction(() => {
+      remove.run(kind, start, end);
       for (const { date, data } of records) upsert.run(kind, date, JSON.stringify(data));
     })();
   }

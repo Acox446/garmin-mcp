@@ -181,20 +181,22 @@ export class GarminData {
   async #fetchDaily(kind: DailyKind, range: DateRange): Promise<void> {
     switch (kind) {
       case "sleep":
-        this.store.upsertDaily(kind, (await this.client.sleep(range)).map((data) => ({ date: data.calendarDate, data })));
+        this.store.replaceDaily(kind, range, (await this.client.sleep(range)).map((data) => ({ date: data.calendarDate, data })));
         return;
       case "hrv":
-        this.store.upsertDaily(kind, (await this.client.hrv(range)).map((data) => ({ date: data.calendarDate, data })));
+        this.store.replaceDaily(kind, range, (await this.client.hrv(range)).map((data) => ({ date: data.calendarDate, data })));
         return;
       case "daily_summary":
-        this.store.upsertDaily(
+        this.store.replaceDaily(
           kind,
+          range,
           (await this.client.dailySummaries(range)).map((data) => ({ date: data.calendarDate, data })),
         );
         return;
       case "vo2max":
-        this.store.upsertDaily(
+        this.store.replaceDaily(
           kind,
+          range,
           (await this.client.vo2max(range)).flatMap((data) => {
             const date = data.generic?.calendarDate ?? data.cycling?.calendarDate;
             return date === undefined ? [] : [{ date, data }];
