@@ -9,12 +9,12 @@ const SYNCED_THROUGH = "synced_through";
 
 type Log = (message: string) => void;
 
-async function syncRange(data: GarminData, range: DateRange, force: boolean, log: Log): Promise<void> {
+async function syncRange(data: GarminData, range: DateRange, log: Log): Promise<void> {
   log(`Syncing ${range.start}..${range.end}`);
-  const activities = await data.activities(range, force);
+  const activities = await data.activities(range);
   log(`  activities: ${String(activities.length)}`);
   for (const kind of Object.keys(DAILY_SCHEMAS) as DailyKind[]) {
-    log(`  ${kind}: ${String((await data.daily(kind, range, force)).length)}`);
+    log(`  ${kind}: ${String((await data.daily(kind, range)).length)}`);
   }
 }
 
@@ -47,7 +47,7 @@ export async function nightlySync(store: Store, client: GarminClient, log: Log):
     start = syncedThrough < recentStart ? syncedThrough : recentStart;
   }
   const range = { start, end: today };
-  await syncRange(data, range, syncedThrough !== undefined, log);
+  await syncRange(data, range, log);
   store.setState(SYNCED_THROUGH, today);
 
   const runningWindow = { start: addDays(today, -(RUNNING_WINDOW_DAYS - 1)), end: today };

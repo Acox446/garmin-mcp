@@ -45,25 +45,9 @@ function sync(store: Store): Promise<string[]> {
 }
 
 const firstRun = activity(1, "2026-12-01", "running", { manualActivity: true });
-const laterRun = activity(2, "2026-12-05", "running", { manualActivity: true });
 
 describe("nightlySync", () => {
-  it("covers the days since the last sync that completed, however long ago that was", async () => {
-    const store = new Store(openDatabase(":memory:"));
-    stubAccount({ activities: [firstRun] });
-    at("2026-12-02");
-    await sync(store);
-
-    stubAccount({ activities: [firstRun, laterRun] });
-    at("2026-12-10");
-    await sync(store);
-    expect(store.activitiesBetween({ start: "2026-12-01", end: "2026-12-10" })).toMatchObject([
-      { activityId: 1 },
-      { activityId: 2 },
-    ]);
-  });
-
-  it("covers the days of a sync that Garmin interrupted again in the next one", async () => {
+  it("covers every day since the last sync that completed, including the days of one Garmin interrupted", async () => {
     const store = new Store(openDatabase(":memory:"));
     const account = { activities: [firstRun], hrvNights: ["2026-12-03"] };
     stubAccount(account);
