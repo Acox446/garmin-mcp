@@ -21,7 +21,7 @@ import {
 import type { GithubUser } from "./github.js";
 import type { Response } from "express";
 import pkceChallenge, { generateChallenge } from "pkce-challenge";
-import { CONSENT_PAGE_CSP, consentPage } from "./consent-page.js";
+import { consentPage, consentPageCsp } from "./consent-page.js";
 import { newSecret, type Grant, type OAuthStore, type PendingAuthorization } from "./oauth-store.js";
 
 export const BROWSER_COOKIE = "garmin_mcp_auth";
@@ -103,7 +103,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     });
     res
       .status(200)
-      .set({ "Content-Security-Policy": CONSENT_PAGE_CSP, "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
+      .set({ "Content-Security-Policy": consentPageCsp(params.redirectUri), "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
       .type("html")
       .send(consentPage(client.client_name ?? "An unnamed client", params.redirectUri, consentId));
   }

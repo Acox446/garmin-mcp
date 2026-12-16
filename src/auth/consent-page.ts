@@ -6,8 +6,10 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
-export const CONSENT_PAGE_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; frame-ancestors 'none'; base-uri 'none'";
+export function consentPageCsp(redirectUri: string): string {
+  const formRedirects = `'self' https://github.com ${new URL(redirectUri).origin}`;
+  return `default-src 'none'; style-src 'unsafe-inline'; form-action ${formRedirects}; frame-ancestors 'none'; base-uri 'none'`;
+}
 
 export function consentPage(clientName: string, redirectUri: string, consentId: string): string {
   return `<!doctype html>

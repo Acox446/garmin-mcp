@@ -491,6 +491,12 @@ describe("consent", () => {
     expect(redirect.searchParams.get("iss")).toBe(await publishedIssuer());
   });
 
+  it("lets the browser follow the form's redirects to GitHub and back to the client, and nowhere else", async () => {
+    const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
+    const policy = screen.headers.get("content-security-policy") ?? "";
+    expect(/form-action ([^;]+)/.exec(policy)?.[1]).toBe("'self' https://github.com https://claude.ai");
+  });
+
   it("refuses a consent decision posted from another site", async () => {
     const screen = await openConsent(await registeredClientId(), (await pkceChallenge()).code_challenge);
     expect((await decide(screen, "allow", screen.cookie, "https://attacker.example")).status).toBe(403);
