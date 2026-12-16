@@ -5,8 +5,10 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { OAuthStore } from "../src/auth/oauth-store.js";
 import { openDatabase } from "../src/db.js";
+import { Store } from "../src/store.js";
 
 const CLIENT_SECRET_EXPIRY_MIGRATION = 9;
+const SYNC_MARKER_MIGRATION = 10;
 
 function databasePath(): string {
   return join(mkdtempSync(join(tmpdir(), "garmin-mcp-")), "garmin.db");
@@ -36,6 +38,19 @@ describe("database migrations", () => {
     migrated.close();
     expect(client?.client_secret_expires_at).toBe(0);
     expect(client?.client_secret).toBe("secret");
+  });
+
+  it("carries the date of the first backfill over as the day the sync last completed", () => {
+    const path = databasePath();
+    const before = openDatabase(path);
+    new Store(before).setState("backfill_completed_through", "2026-12-07");
+    before.close();
+    setSchemaVersion(path, SYNC_MARKER_MIGRATION - 1);
+
+    const migrated = openDatabase(path);
+    const syncedThrough = new Store(migrated).state("synced_through");
+    migrated.close();
+    expect(syncedThrough).toBe("2026-12-07");
   });
 
   it("refuses a database written by a newer build instead of lowering its schema version", () => {

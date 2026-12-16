@@ -5,7 +5,7 @@ import type { GarminClient } from "./garmin/client.js";
 import { DAILY_SCHEMAS, type DailyKind, type Store } from "./store.js";
 
 const RECENT_DAYS = 3;
-const BACKFILL_DONE = "backfill_completed_through";
+const SYNCED_THROUGH = "synced_through";
 
 type Log = (message: string) => void;
 
@@ -35,19 +35,21 @@ async function parseActivityFiles(data: GarminData, range: DateRange, log: Log):
 export async function nightlySync(store: Store, client: GarminClient, log: Log): Promise<string[]> {
   const data = new GarminData(store, client);
   const today = localToday();
+  const recentStart = addDays(today, -(RECENT_DAYS - 1));
+  const syncedThrough = store.state(SYNCED_THROUGH);
+
+  let start: string;
+  if (syncedThrough === undefined) {
+    const first = await client.firstActivity();
+    start = first === undefined ? recentStart : localDateOfGarminGmt(first.startTimeGMT);
+    log(`First run: backfilling from ${start}`);
+  } else {
+    start = syncedThrough < recentStart ? syncedThrough : recentStart;
+  }
+  const range = { start, end: today };
+  await syncRange(data, range, syncedThrough !== undefined, log);
+  store.setState(SYNCED_THROUGH, today);
 
   const runningWindow = { start: addDays(today, -(RUNNING_WINDOW_DAYS - 1)), end: today };
-  let parseRange = runningWindow;
-  if (store.state(BACKFILL_DONE) === undefined) {
-    const first = await client.firstActivity();
-    const start = first === undefined ? addDays(today, -(RECENT_DAYS - 1)) : localDateOfGarminGmt(first.startTimeGMT);
-    log(`First run: backfilling from ${start}`);
-    await syncRange(data, { start, end: today }, false, log);
-    store.setState(BACKFILL_DONE, today);
-    if (start < runningWindow.start) parseRange = { start, end: today };
-  } else {
-    await syncRange(data, { start: addDays(today, -(RECENT_DAYS - 1)), end: today }, true, log);
-  }
-
-  return parseActivityFiles(data, parseRange, log);
+  return parseActivityFiles(data, start < runningWindow.start ? range : runningWindow, log);
 }

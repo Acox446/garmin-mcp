@@ -100,6 +100,9 @@ const MIGRATIONS = [
   UPDATE oauth_clients SET data = json_set(data, '$.client_secret_expires_at', 0)
   WHERE json_extract(data, '$.client_secret_expires_at') > 0;
   `,
+  `
+  UPDATE sync_state SET key = 'synced_through' WHERE key = 'backfill_completed_through';
+  `,
 ];
 
 export function openDatabase(path: string): Db {

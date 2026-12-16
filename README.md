@@ -40,7 +40,7 @@ Ask Claude things like:
 
 **Charts in the conversation.** HRV trend, training load (fitness, fatigue and form) and weekly time in heart-rate zones render as interactive [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) inside Claude, with hover details, a data table, and light and dark themes.
 
-**Built to be left running.** A local SQLite cache answers most calls without touching Garmin. A nightly sync keeps it current, and recent days stay live until Garmin stops changing them.
+**Built to be left running.** A local SQLite cache answers most calls without touching Garmin. A nightly sync keeps it current and, after a night it missed or could not finish, covers every day since the last one that completed; recent days stay live until Garmin stops changing them.
 
 ## How it works
 
