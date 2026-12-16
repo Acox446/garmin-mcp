@@ -111,6 +111,18 @@ export class GarminData {
     return this.store.dailyBetween(kind, clamped);
   }
 
+  async refresh(range: DateRange): Promise<Record<FetchKind, number>> {
+    const activities = await this.activities(range, true);
+    this.store.forgetDetailsAndFileErrors(range);
+    return {
+      activities: activities.length,
+      sleep: (await this.daily("sleep", range, true)).length,
+      hrv: (await this.daily("hrv", range, true)).length,
+      daily_summary: (await this.daily("daily_summary", range, true)).length,
+      vo2max: (await this.daily("vo2max", range, true)).length,
+    };
+  }
+
   async watchDataThrough(force = false): Promise<string | null> {
     const today = localToday();
     const [summary] = await this.daily("daily_summary", { start: today, end: today }, force);

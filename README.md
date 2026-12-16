@@ -53,7 +53,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   discovery, dynamic client registration, consent page,          │
                               │   GitHub sign-in (one allowed user ID), PKCE, rotating tokens     │
                               │ /mcp: streamable HTTP, stateless, bearer auth                     │
-                              │   25 tools ─▶ cache-first data layer + analytics                  │
+                              │   26 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
@@ -63,7 +63,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                                        nightly sync (launchd, 04:30)
 ```
 
-**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities are picked up, and recent days are fetched again when read. A day fetched less than a minute ago is reused, and a call that needs a kind of data already being fetched waits for that fetch and reuses it, so tools called together or within a minute ask Garmin once per kind of data for the days they share. Heart-rate zones are reused for a minute as well; `server_status` always asks Garmin live. Data tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
+**Caching.** Tools read SQLite first and fall back to the API. A day counts as final only once it was fetched at least 7 days after it ended, so late watch uploads, edits and deleted activities from the last week are picked up, and recent days are fetched again when read. A final day is not asked for again; `refresh_data` reads it again after a later edit or upload. A day fetched less than a minute ago is reused, and a call that needs a kind of data already being fetched waits for that fetch and reuses it, so tools called together or within a minute ask Garmin once per kind of data for the days they share. Heart-rate zones are reused for a minute as well; `server_status` always asks Garmin live. Data tools whose range ends yesterday or later include `watch_data_through`: how far the watch has uploaded today's data.
 
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
@@ -137,6 +137,7 @@ These tools take a range of up to 92 days ending no later than today, by default
 | Tool | Returns |
 | --- | --- |
 | `server_status()` | Whether Garmin answers right now, how far today's watch upload reaches, the newest cached date per data type, the last nightly sync, the Garmin key's recorded expiry date and days left, and notes on what to do |
+| `refresh_data(start_date, end_date)` | Reads the given days again from Garmin and replaces what the cache holds for them, for days more than a week old that changed in Garmin Connect afterwards; returns the records read per data type |
 
 ### Garmin endpoints used
 
@@ -233,7 +234,7 @@ curl -i -X POST https://<PUBLIC_HOSTNAME>/mcp                          # expect 
 - **When something looks wrong,** ask Claude to call `server_status`. It asks Garmin once, live, and reports whether Garmin answered, how far today's watch upload reaches, the newest cached date per data type and the last nightly sync. Its notes say what to do when the last sync stopped with an error, has not finished, could not read some activity files or finished more than 36 hours ago, when no sync has been recorded yet, when the watch has not uploaded anything today, and when the Garmin key's expiry date is near, past, not recorded or in a file the server cannot read. The sync records its latest run (start, finish, unreadable files, error) in the database.
 - **To deploy a change:** check out `main`, run `npm ci && npm run build`, and restart the server. The services run the build in this working copy (`dist/`).
 - **After a reboot:** LaunchAgents start only when you log in, so the server, the tunnel and the sync stay down until you do. Enable automatic login if you can; with FileVault on, macOS does not allow it, and you have to log in at the Mac after every restart.
-- **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files.
+- **Re-reading activity files:** when an analysis changes, a database migration clears the stored analyses and the sync re-downloads and re-parses the files. A file the server cannot read is recorded with the reason and not downloaded again; `refresh_data` for its day makes the server try once more.
 
 ## Development
 

@@ -147,6 +147,12 @@ export class Store {
     this.db.prepare("UPDATE activities SET file_error = ? WHERE id = ?").run(error, id);
   }
 
+  forgetDetailsAndFileErrors({ start, end }: DateRange): void {
+    this.db
+      .prepare("UPDATE activities SET detail = NULL, detail_fetched_at = NULL, file_error = NULL WHERE start_date BETWEEN ? AND ?")
+      .run(start, end);
+  }
+
   upsertDaily<K extends DailyKind>(kind: K, records: { date: string; data: DailyRecord<K> }[]): void {
     const upsert = this.db.prepare(`
       INSERT INTO daily_records (kind, date, data) VALUES (?, ?, ?)
