@@ -20,6 +20,13 @@ function setSchemaVersion(path: string, version: number): void {
   db.close();
 }
 
+function rewindTo(path: string, version: number): void {
+  const db = new Database(path);
+  db.exec("ALTER TABLE activities DROP COLUMN file_error");
+  db.close();
+  setSchemaVersion(path, version);
+}
+
 describe("database migrations", () => {
   it("removes the expiry from client secrets registered before they stopped expiring", () => {
     const path = databasePath();
@@ -31,7 +38,7 @@ describe("database migrations", () => {
       redirect_uris: ["https://claude.ai/api/mcp/auth_callback"],
     });
     before.close();
-    setSchemaVersion(path, CLIENT_SECRET_EXPIRY_MIGRATION - 1);
+    rewindTo(path, CLIENT_SECRET_EXPIRY_MIGRATION - 1);
 
     const migrated = openDatabase(path);
     const client = new OAuthStore(migrated).client("claude");
@@ -45,7 +52,7 @@ describe("database migrations", () => {
     const before = openDatabase(path);
     new Store(before).setState("backfill_completed_through", "2026-12-07");
     before.close();
-    setSchemaVersion(path, SYNC_MARKER_MIGRATION - 1);
+    rewindTo(path, SYNC_MARKER_MIGRATION - 1);
 
     const migrated = openDatabase(path);
     const syncedThrough = new Store(migrated).state("synced_through");

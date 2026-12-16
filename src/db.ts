@@ -103,6 +103,9 @@ const MIGRATIONS = [
   `
   UPDATE sync_state SET key = 'synced_through' WHERE key = 'backfill_completed_through';
   `,
+  `
+  ALTER TABLE activities ADD COLUMN file_error TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Db {

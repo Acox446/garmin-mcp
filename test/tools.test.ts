@@ -6,6 +6,7 @@ import { dailySummaryView, sleepView } from "../src/views.js";
 import {
   callError,
   callJson,
+  callJsonOn,
   CHART_HTML,
   connect,
   dailySummary,
@@ -469,6 +470,33 @@ describe("get_running_performance with activity files to download", () => {
     expect(result["runs_considered"]).toBe(1);
     expect(result["best_efforts"]).toEqual([]);
     expect(result["notes"]).toContain("1 run file could not be read, so it is missing from best efforts and efficiency_trend.");
+  });
+
+  it("downloads a run file it cannot read only once, and keeps saying so", async () => {
+    freezeMadridEvening();
+    const garmin = stubRuns(1);
+    const client = await connect();
+    await callJsonOn(client, "get_running_performance", {});
+    const again = await callJsonOn(client, "get_running_performance", {});
+    expect(garmin.downloads()).toBe(1);
+    expect(again["notes"]).toContain("1 run file could not be read, so it is missing from best efforts and efficiency_trend.");
+    const laps = await client.callTool({ name: "get_activity_laps", arguments: { id: 1000 } });
+    expect(laps.isError).toBe(true);
+    const [lapsError] = laps.content as { text: string }[];
+    expect(lapsError?.text).toMatch(/file for activity 1000 cannot be read.*will not help/);
+    expect(garmin.downloads()).toBe(1);
+  });
+
+  it("keeps its 12 downloads per call for run files it has not tried yet", async () => {
+    freezeMadridEvening();
+    const garmin = stubRuns(15);
+    const client = await connect();
+    await callJsonOn(client, "get_running_performance", {});
+    const again = await callJsonOn(client, "get_running_performance", {});
+    expect(garmin.downloads()).toBe(15);
+    expect(again["notes"]).toEqual(
+      expect.arrayContaining(["15 run files could not be read, so they are missing from best efforts and efficiency_trend."]),
+    );
   });
 
   it("downloads at most 12 run files per call and reports the rest as pending", async () => {

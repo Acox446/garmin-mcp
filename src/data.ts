@@ -80,12 +80,28 @@ export class GarminData {
     return this.store.activity(id)?.file ?? null;
   }
 
+  hasUnreadableActivityFile(id: number): boolean {
+    return (this.store.activity(id)?.fileError ?? null) !== null;
+  }
+
   async activityFile(id: number): Promise<ParsedActivityFile> {
     const stored = this.store.activity(id) ?? (await this.#fetchActivitySummary(id));
     if (stored.file !== null) return stored.file;
-    const file = parseActivityFile(await this.client.activityFile(id));
+    if (stored.fileError !== null) throw new Error(stored.fileError);
+    const file = this.#parseActivityFile(id, await this.client.activityFile(id));
     this.store.setActivityFile(id, file, Date.now());
     return file;
+  }
+
+  #parseActivityFile(id: number, zip: Uint8Array): ParsedActivityFile {
+    try {
+      return parseActivityFile(zip);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const message = `Garmin's file for activity ${String(id)} cannot be read (${reason}), so its laps and run analysis are not available. Asking again will not help.`;
+      this.store.setActivityFileError(id, message);
+      throw new Error(message, { cause: error });
+    }
   }
 
   async daily<K extends DailyKind>(kind: K, range: DateRange, force = false): Promise<DailyRecord<K>[]> {

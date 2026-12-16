@@ -17,9 +17,15 @@ function at(date: string): void {
 
 type Account = { activities: ReturnType<typeof activity>[]; hrvNights?: string[]; broken?: string };
 
+let downloads = 0;
+
 function stubAccount({ activities, hrvNights = [], broken }: Account): void {
   stubGarmin((url) => {
     if (broken !== undefined && url.pathname.startsWith(broken)) return new Response("down", { status: 503 });
+    if (url.pathname.startsWith("/download-service")) {
+      downloads++;
+      return new Response("not an archive");
+    }
     if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
     if (url.pathname.startsWith("/hrv-service")) {
       const [start = "", end = ""] = url.pathname.split("/").slice(-2);
@@ -72,5 +78,29 @@ describe("nightlySync", () => {
     at("2026-12-08");
     await sync(store);
     expect(store.dailyBetween("hrv", { start: "2026-12-01", end: "2026-12-08" })).toMatchObject([{ calendarDate: "2026-12-03" }]);
+  });
+
+  it("reports an activity file it cannot read once, and does not download it again the next night", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [activity(3, "2026-12-01", "running")] });
+    downloads = 0;
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([expect.stringMatching(/^activity file 3: .*cannot be read/)]);
+    at("2026-12-03");
+    expect(await sync(store)).toEqual([]);
+    expect(downloads).toBe(1);
+  });
+
+  it("tries an activity file again the next night when Garmin failed to send it", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    const account = { activities: [activity(3, "2026-12-01", "running")] };
+    stubAccount({ ...account, broken: "/download-service" });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([expect.stringMatching(/^activity file 3: .*HTTP 503/)]);
+    stubAccount(account);
+    downloads = 0;
+    at("2026-12-03");
+    await sync(store);
+    expect(downloads).toBe(1);
   });
 });
