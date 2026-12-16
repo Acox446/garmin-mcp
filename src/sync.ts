@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { databasePath } from "./config.js";
 import { openDatabase } from "./db.js";
 import { GarminClient } from "./garmin/client.js";
@@ -16,7 +17,7 @@ async function main(): Promise<void> {
   store.recordSyncRun(run);
   let failures: string[];
   try {
-    failures = await nightlySync(store, client, log);
+    failures = await nightlySync(store, client, log, sleep);
   } catch (error) {
     store.recordSyncRun({ ...run, error: error instanceof Error ? error.message : String(error) });
     throw error;

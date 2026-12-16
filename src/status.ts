@@ -111,7 +111,7 @@ function syncNotes(run: SyncRun | undefined, now: number): string[] {
   }
   const notes: string[] = [];
   if (run.failures > 0) {
-    notes.push(`The last nightly sync could not read ${String(run.failures)} activity files; the lines starting FAILED in logs/sync.log on the Mac mini say which and why.`);
+    notes.push(`The last nightly sync could not read ${String(run.failures)} data types or activity files; the lines starting FAILED in logs/sync.log on the Mac mini say which and why.`);
   }
   if (now - run.finishedAt > SYNC_OVERDUE_HOURS * 3_600_000) {
     notes.push(`The last nightly sync finished ${localDateTime(run.finishedAt)}, more than ${String(SYNC_OVERDUE_HOURS)} hours ago. Check that the sync LaunchAgent is loaded and read ${SYNC_LOGS}.`);

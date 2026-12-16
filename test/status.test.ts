@@ -114,10 +114,10 @@ describe("statusReport", () => {
     expect(report.notes).toEqual([expect.stringMatching(/stopped with the error in last_sync\.error/)]);
   });
 
-  it("reports a finished run that could not read some activity files as not ok", () => {
+  it("reports a finished run that could not read everything as not ok", () => {
     const report = statusReport({ ...healthyFacts(), lastSync: { startedAt: SYNC_STARTED, finishedAt: SYNC_FINISHED, failures: 2, error: null } });
     expect(report.last_sync).toMatchObject({ ok: false, failures: 2 });
-    expect(report.notes).toEqual([expect.stringMatching(/could not read 2 activity files.*FAILED/)]);
+    expect(report.notes).toEqual([expect.stringMatching(/could not read 2 data types or activity files.*FAILED/)]);
   });
 
   it("says when no sync has been recorded", () => {
