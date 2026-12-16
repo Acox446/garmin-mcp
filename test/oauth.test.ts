@@ -6,7 +6,7 @@ import { createApp } from "../src/app.js";
 import { GithubOAuthProvider, type UpstreamIdentity } from "../src/auth/github-provider.js";
 import { OAuthStore } from "../src/auth/oauth-store.js";
 import { GarminData } from "../src/data.js";
-import { openDatabase } from "../src/db.js";
+import { openDatabase, type Db } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
 import { SERVER_INSTRUCTIONS } from "../src/register.js";
@@ -29,9 +29,10 @@ const OWNER = { id: 12345678, login: "octocat" };
 
 let server: Server;
 let base: string;
+let db: Db;
 
 beforeAll(async () => {
-  const db = openDatabase(":memory:");
+  db = openDatabase(":memory:");
   const provider = new GithubOAuthProvider({
     issuerUrl: new URL(new URL(PUBLIC_URL).origin),
     store: new OAuthStore(db),
@@ -126,6 +127,50 @@ async function authorizeAs(user: { id: number; login: string }, clientId: string
   const callback = await githubCallback(upstreamState, screen.cookie);
   expect(callback.status).toBe(302);
   return new URL(callback.headers.get("location") ?? "");
+}
+
+type Credentials = { client_id: string; client_secret: string };
+
+async function registeredWithSecret(): Promise<Credentials> {
+  const registration = await json(
+    await fetch(`${base}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        redirect_uris: [CLAUDE_CALLBACK],
+        client_name: "Claude",
+        token_endpoint_auth_method: "client_secret_post",
+      }),
+    }),
+  );
+  return { client_id: String(registration["client_id"]), client_secret: String(registration["client_secret"]) };
+}
+
+type Tokens = { access_token: string; refresh_token: string };
+
+async function tokens(response: Response): Promise<Tokens> {
+  expect(response.status).toBe(200);
+  const body = await json(response);
+  return { access_token: String(body["access_token"]), refresh_token: String(body["refresh_token"]) };
+}
+
+async function signIn(client: { client_id: string; client_secret?: string }): Promise<Tokens> {
+  const { code_verifier, code_challenge } = await pkceChallenge();
+  const redirect = await authorizeAs(OWNER, client.client_id, code_challenge);
+  return tokens(
+    await token({
+      grant_type: "authorization_code",
+      ...client,
+      code: redirect.searchParams.get("code") ?? "",
+      code_verifier,
+      redirect_uri: CLAUDE_CALLBACK,
+      resource: RESOURCE,
+    }),
+  );
+}
+
+function refresh(client: { client_id: string; client_secret?: string }, refreshToken: string): Promise<Response> {
+  return token({ grant_type: "refresh_token", ...client, refresh_token: refreshToken });
 }
 
 async function registeredClientId(name = "Claude"): Promise<string> {
@@ -293,47 +338,145 @@ describe("client secrets", () => {
   });
 
   it("lets a client with a secret keep refreshing more than 30 days after it registered", async () => {
-    const registration = await json(
-      await fetch(`${base}/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          redirect_uris: [CLAUDE_CALLBACK],
-          client_name: "Claude",
-          token_endpoint_auth_method: "client_secret_post",
-        }),
-      }),
-    );
-    const client = { client_id: String(registration["client_id"]), client_secret: String(registration["client_secret"]) };
+    const client = await registeredWithSecret();
+    const issued = await signIn(client);
+
+    const registeredAt = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(registeredAt + 20 * DAY_MS);
+    const afterTwentyDays = await tokens(await refresh(client, issued.refresh_token));
+
+    vi.setSystemTime(registeredAt + 40 * DAY_MS);
+    expect((await refresh(client, afterTwentyDays.refresh_token)).status).toBe(200);
+  });
+
+  it("keeps no copy of a client secret that could be read back", async () => {
+    const client = await registeredWithSecret();
+    const stored = db
+      .prepare<[string], Record<string, unknown>>("SELECT * FROM oauth_clients WHERE client_id = ?")
+      .get(client.client_id);
+    expect(JSON.stringify(stored)).not.toContain(client.client_secret);
+  });
+
+  it("refuses a token request with a wrong or missing client secret", async () => {
+    const client = await registeredWithSecret();
+    const issued = await signIn(client);
+
+    const wrong = await refresh({ ...client, client_secret: "not-the-secret" }, issued.refresh_token);
+    expect(wrong.status).toBe(400);
+    expect((await json(wrong))["error"]).toBe("invalid_client");
+    const missing = await refresh({ client_id: client.client_id }, issued.refresh_token);
+    expect(missing.status).toBe(400);
+    expect((await json(missing))["error"]).toBe("invalid_client");
+
+    expect((await refresh(client, issued.refresh_token)).status).toBe(200);
+  });
+
+  it("refuses to revoke a token for a client that presents a wrong secret", async () => {
+    const client = await registeredWithSecret();
+    const issued = await signIn(client);
+    const revoke = await fetch(`${base}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ ...client, client_secret: "not-the-secret", token: issued.access_token }),
+    });
+    expect(revoke.status).toBe(400);
+    expect((await initialize(issued.access_token)).status).toBe(200);
+  });
+});
+
+describe("refresh token reuse", () => {
+  it("ends the whole sign-in when a refresh token is presented a second time", async () => {
+    const client = { client_id: await registeredClientId() };
+    const first = await signIn(client);
+    const second = await tokens(await refresh(client, first.refresh_token));
+    expect((await initialize(second.access_token)).status).toBe(200);
+
+    const reuse = await refresh(client, first.refresh_token);
+    expect(reuse.status).toBe(400);
+    expect((await json(reuse))["error"]).toBe("invalid_grant");
+
+    expect((await initialize(first.access_token)).status).toBe(401);
+    expect((await initialize(second.access_token)).status).toBe(401);
+    expect((await refresh(client, second.refresh_token)).status).toBe(400);
+  });
+
+  it("leaves another sign-in of the same client working", async () => {
+    const client = { client_id: await registeredClientId() };
+    const stolen = await signIn(client);
+    const other = await signIn(client);
+    await refresh(client, stolen.refresh_token);
+    await refresh(client, stolen.refresh_token);
+
+    expect((await initialize(other.access_token)).status).toBe(200);
+    expect((await refresh(client, other.refresh_token)).status).toBe(200);
+  });
+});
+
+describe("abandoned registrations", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function consentStatus(clientId: string): Promise<number> {
+    const authorize = new URL(`${base}/authorize`);
+    for (const [key, value] of Object.entries({
+      client_id: clientId,
+      redirect_uri: CLAUDE_CALLBACK,
+      response_type: "code",
+      code_challenge: (await pkceChallenge()).code_challenge,
+      code_challenge_method: "S256",
+      resource: RESOURCE,
+    })) {
+      authorize.searchParams.set(key, value);
+    }
+    return (await fetch(authorize, { redirect: "manual" })).status;
+  }
+
+  it("forgets a client that never signed in a day after it last asked for consent, at the next registration", async () => {
+    const abandoned = await registeredClientId();
+    const signedIn = { client_id: await registeredClientId() };
+    const issued = await signIn(signedIn);
+    const registeredAt = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    vi.setSystemTime(registeredAt + DAY_MS - 3_600_000);
+    await registeredClientId();
+    expect(await consentStatus(abandoned)).toBe(200);
+
+    vi.setSystemTime(registeredAt + 2 * DAY_MS - 3_600_000 - 60_000);
+    await registeredClientId();
+    expect(await consentStatus(abandoned)).toBe(200);
+
+    vi.setSystemTime(registeredAt + 3 * DAY_MS);
+    const fresh = await registeredClientId();
+    expect(await consentStatus(abandoned)).toBe(400);
+    expect(await consentStatus(fresh)).toBe(200);
+    expect((await refresh(signedIn, issued.refresh_token)).status).toBe(200);
+  });
+
+  it("keeps a day-old client whose sign-in is under way", async () => {
+    const clientId = await registeredClientId();
+    const registeredAt = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(registeredAt + DAY_MS + 60_000);
     const { code_verifier, code_challenge } = await pkceChallenge();
-    const redirect = await authorizeAs(OWNER, client.client_id, code_challenge);
+    const screen = await openConsent(clientId, code_challenge);
+    await registeredClientId();
+
+    const toGithub = await decide(screen, "allow");
+    const upstreamState = new URL(toGithub.headers.get("location") ?? "").searchParams.get("state") ?? "";
+    const callback = await githubCallback(upstreamState, screen.cookie);
+    await registeredClientId();
     const issued = await token({
       grant_type: "authorization_code",
-      ...client,
-      code: redirect.searchParams.get("code") ?? "",
+      client_id: clientId,
+      code: new URL(callback.headers.get("location") ?? "").searchParams.get("code") ?? "",
       code_verifier,
       redirect_uri: CLAUDE_CALLBACK,
       resource: RESOURCE,
     });
     expect(issued.status).toBe(200);
-
-    const registeredAt = Date.now();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(registeredAt + 20 * DAY_MS);
-    const afterTwentyDays = await token({
-      grant_type: "refresh_token",
-      ...client,
-      refresh_token: String((await json(issued))["refresh_token"]),
-    });
-    expect(afterTwentyDays.status).toBe(200);
-
-    vi.setSystemTime(registeredAt + 40 * DAY_MS);
-    const afterFortyDays = await token({
-      grant_type: "refresh_token",
-      ...client,
-      refresh_token: String((await json(afterTwentyDays))["refresh_token"]),
-    });
-    expect(afterFortyDays.status).toBe(200);
   });
 });
 

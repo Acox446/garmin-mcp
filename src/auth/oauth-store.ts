@@ -1,8 +1,8 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/core";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { Db } from "../db.js";
+import { sha256Hex, type Db } from "../db.js";
 
 const grantSchema = z.object({
   scopes: z.array(z.string()),
@@ -25,14 +25,22 @@ type PendingParams = z.infer<typeof pendingParamsSchema>;
 
 export type PendingAuthorization = { clientId: string; params: PendingParams; upstreamVerifier: string };
 type PendingRow = { client_id: string; params: string; upstream_verifier: string };
-type StoredToken = { kind: "access" | "refresh"; clientId: string; grant: Grant; expiresAt: number };
+type StoredToken = { clientId: string; familyId: string; grant: Grant; expiresAt: number };
+type TokenRow = { client_id: string; family_id: string; grant_data: string; expires_at: number; used: number };
+
+const ABANDONED_CLIENT_AGE_MS = 24 * 60 * 60 * 1000;
 
 export function newSecret(): string {
   return randomBytes(32).toString("base64url");
 }
 
-function hash(secret: string): string {
-  return createHash("sha256").update(secret).digest("hex");
+function toStoredToken(row: TokenRow): StoredToken {
+  return {
+    clientId: row.client_id,
+    familyId: row.family_id,
+    grant: grantSchema.parse(JSON.parse(row.grant_data)),
+    expiresAt: row.expires_at,
+  };
 }
 
 function toPending(row: PendingRow): PendingAuthorization {
@@ -54,7 +62,31 @@ export class OAuthStore {
   }
 
   saveClient(client: OAuthClientInformationFull): void {
-    this.db.prepare("INSERT INTO oauth_clients (client_id, data) VALUES (?, ?)").run(client.client_id, JSON.stringify(client));
+    this.#deleteAbandonedClients();
+    this.db
+      .prepare("INSERT INTO oauth_clients (client_id, data, secret_hash, active_at) VALUES (?, ?, ?, ?)")
+      .run(
+        client.client_id,
+        JSON.stringify({ ...client, client_secret: undefined }),
+        client.client_secret === undefined ? null : sha256Hex(client.client_secret),
+        Date.now(),
+      );
+  }
+
+  acceptsClientSecret(clientId: string, secret: string | undefined): boolean {
+    const row = this.db
+      .prepare<[string], { secret_hash: string | null }>("SELECT secret_hash FROM oauth_clients WHERE client_id = ?")
+      .get(clientId);
+    if (row === undefined || row.secret_hash === null) return true;
+    return secret !== undefined && sha256Hex(secret) === row.secret_hash;
+  }
+
+  markActive(clientId: string): void {
+    this.db.prepare("UPDATE oauth_clients SET active_at = ? WHERE client_id = ?").run(Date.now(), clientId);
+  }
+
+  markSignedIn(clientId: string): void {
+    this.db.prepare("UPDATE oauth_clients SET signed_in = 1 WHERE client_id = ?").run(clientId);
   }
 
   savePending(id: string, browserSecret: string, pending: PendingAuthorization, expiresAt: number): void {
@@ -63,7 +95,7 @@ export class OAuthStore {
       .prepare(
         "INSERT INTO oauth_pending_authorizations (id, browser_hash, client_id, params, upstream_verifier, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
-      .run(id, hash(browserSecret), pending.clientId, JSON.stringify(pending.params), pending.upstreamVerifier, expiresAt);
+      .run(id, sha256Hex(browserSecret), pending.clientId, JSON.stringify(pending.params), pending.upstreamVerifier, expiresAt);
   }
 
   approvePending(id: string, browserSecret: string, now: number): PendingAuthorization | undefined {
@@ -71,7 +103,7 @@ export class OAuthStore {
       .prepare<[string, string, number], PendingRow>(
         "UPDATE oauth_pending_authorizations SET approved = 1 WHERE id = ? AND browser_hash = ? AND approved = 0 AND expires_at > ? RETURNING client_id, params, upstream_verifier",
       )
-      .get(id, hash(browserSecret), now);
+      .get(id, sha256Hex(browserSecret), now);
     return row === undefined ? undefined : toPending(row);
   }
 
@@ -80,14 +112,14 @@ export class OAuthStore {
       .prepare<[string, string, number, number], PendingRow>(
         "DELETE FROM oauth_pending_authorizations WHERE id = ? AND browser_hash = ? AND approved = ? AND expires_at > ? RETURNING client_id, params, upstream_verifier",
       )
-      .get(id, hash(browserSecret), approved ? 1 : 0, now);
+      .get(id, sha256Hex(browserSecret), approved ? 1 : 0, now);
     return row === undefined ? undefined : toPending(row);
   }
 
   saveCode(code: string, clientId: string, grant: CodeGrant, expiresAt: number): void {
     this.db
       .prepare("INSERT INTO oauth_codes (code_hash, client_id, grant_data, expires_at) VALUES (?, ?, ?, ?)")
-      .run(hash(code), clientId, JSON.stringify(grant), expiresAt);
+      .run(sha256Hex(code), clientId, JSON.stringify(grant), expiresAt);
   }
 
   peekCode(code: string, clientId: string, now: number): CodeGrant | undefined {
@@ -95,7 +127,7 @@ export class OAuthStore {
       .prepare<[string, string, number], { grant_data: string }>(
         "SELECT grant_data FROM oauth_codes WHERE code_hash = ? AND client_id = ? AND expires_at > ?",
       )
-      .get(hash(code), clientId, now);
+      .get(sha256Hex(code), clientId, now);
     return row === undefined ? undefined : codeGrantSchema.parse(JSON.parse(row.grant_data));
   }
 
@@ -104,34 +136,53 @@ export class OAuthStore {
       .prepare<[string, string, number], { grant_data: string }>(
         "DELETE FROM oauth_codes WHERE code_hash = ? AND client_id = ? AND expires_at > ? RETURNING grant_data",
       )
-      .get(hash(code), clientId, now);
+      .get(sha256Hex(code), clientId, now);
     return row === undefined ? undefined : codeGrantSchema.parse(JSON.parse(row.grant_data));
   }
 
-  saveToken(token: string, stored: StoredToken): void {
+  saveToken(token: string, kind: "access" | "refresh", stored: StoredToken): void {
     this.#deleteExpired();
     this.db
-      .prepare("INSERT INTO oauth_tokens (token_hash, kind, client_id, grant_data, expires_at) VALUES (?, ?, ?, ?, ?)")
-      .run(hash(token), stored.kind, stored.clientId, JSON.stringify(stored.grant), stored.expiresAt);
+      .prepare(
+        "INSERT INTO oauth_tokens (token_hash, kind, client_id, family_id, grant_data, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(sha256Hex(token), kind, stored.clientId, stored.familyId, JSON.stringify(stored.grant), stored.expiresAt);
   }
 
-  token(token: string, kind: StoredToken["kind"], now: number): StoredToken | undefined {
-    const row = this.db
-      .prepare<[string, string, number], { client_id: string; grant_data: string; expires_at: number }>(
-        "SELECT client_id, grant_data, expires_at FROM oauth_tokens WHERE token_hash = ? AND kind = ? AND expires_at > ?",
-      )
-      .get(hash(token), kind, now);
-    if (row === undefined) return undefined;
-    return {
-      kind,
-      clientId: row.client_id,
-      grant: grantSchema.parse(JSON.parse(row.grant_data)),
-      expiresAt: row.expires_at,
-    };
+  accessToken(token: string, now: number): StoredToken | undefined {
+    const row = this.#tokenRow(token, "access", now);
+    return row === undefined ? undefined : toStoredToken(row);
+  }
+
+  refreshToken(token: string, now: number): (StoredToken & { used: boolean }) | undefined {
+    const row = this.#tokenRow(token, "refresh", now);
+    return row === undefined ? undefined : { ...toStoredToken(row), used: row.used === 1 };
+  }
+
+  markRefreshTokenUsed(token: string): void {
+    this.db.prepare("UPDATE oauth_tokens SET used = 1 WHERE token_hash = ?").run(sha256Hex(token));
   }
 
   deleteToken(token: string): void {
-    this.db.prepare("DELETE FROM oauth_tokens WHERE token_hash = ?").run(hash(token));
+    this.db.prepare("DELETE FROM oauth_tokens WHERE token_hash = ?").run(sha256Hex(token));
+  }
+
+  deleteTokenFamily(familyId: string): void {
+    this.db.prepare("DELETE FROM oauth_tokens WHERE family_id = ?").run(familyId);
+  }
+
+  #tokenRow(token: string, kind: "access" | "refresh", now: number): TokenRow | undefined {
+    return this.db
+      .prepare<[string, string, number], TokenRow>(
+        "SELECT client_id, family_id, grant_data, expires_at, used FROM oauth_tokens WHERE token_hash = ? AND kind = ? AND expires_at > ?",
+      )
+      .get(sha256Hex(token), kind, now);
+  }
+
+  #deleteAbandonedClients(): void {
+    this.db
+      .prepare("DELETE FROM oauth_clients WHERE signed_in = 0 AND active_at <= ?")
+      .run(Date.now() - ABANDONED_CLIENT_AGE_MS);
   }
 
   #deleteExpired(): void {
