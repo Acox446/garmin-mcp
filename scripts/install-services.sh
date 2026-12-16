@@ -8,6 +8,11 @@ if [[ ! -f "$project/scripts/deploy.env" ]]; then
 fi
 source "$project/scripts/deploy.env"
 
+if [[ -n "${SYNC_MONITOR_URL:-}" && ! "$SYNC_MONITOR_URL" =~ '^https://[A-Za-z0-9._~/-]+$' ]]; then
+  echo "SYNC_MONITOR_URL must be an https:// address made of letters, digits and . _ ~ / - only." >&2
+  exit 1
+fi
+
 for tool in node cloudflared; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed; see the README requirements." >&2; exit 1; }
 done

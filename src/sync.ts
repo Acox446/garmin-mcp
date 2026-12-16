@@ -27,10 +27,9 @@ async function recordedSync(store: Store): Promise<string[]> {
 
 async function main(): Promise<void> {
   const monitor = syncMonitorUrl();
-  const store = new Store(openDatabase(databasePath()));
   let failures: string[];
   try {
-    failures = await recordedSync(store);
+    failures = await recordedSync(new Store(openDatabase(databasePath())));
   } catch (error) {
     if (monitor !== undefined) await pingMonitor(monitor, false, log);
     throw error;

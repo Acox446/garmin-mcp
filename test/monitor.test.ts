@@ -29,12 +29,17 @@ describe("pingMonitor", () => {
     expect(pinged).toEqual([`${CHECK.href}/fail`]);
   });
 
-  it("logs a ping that did not get through and leaves the sync's own result alone", async () => {
+  it("logs a ping that did not get through instead of throwing", async () => {
     const logged: string[] = [];
     stubMonitor(() => Promise.reject(new TypeError("fetch failed")));
     await pingMonitor(CHECK, true, (message) => logged.push(message));
+    expect(logged).toEqual([expect.stringMatching(/could not be pinged: fetch failed/)]);
+  });
+
+  it("logs a ping the monitor refused instead of throwing", async () => {
+    const logged: string[] = [];
     stubMonitor(() => Promise.resolve(new Response("gone", { status: 404 })));
     await pingMonitor(CHECK, true, (message) => logged.push(message));
-    expect(logged).toEqual([expect.stringMatching(/could not be pinged: fetch failed/), expect.stringMatching(/HTTP 404/)]);
+    expect(logged).toEqual([expect.stringMatching(/HTTP 404/)]);
   });
 });
