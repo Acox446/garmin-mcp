@@ -71,6 +71,7 @@ async function parseActivityFiles(data: GarminData, range: DateRange, retry: Ret
 export async function nightlySync(store: Store, client: GarminClient, log: Log, sleep: Sleep): Promise<string[]> {
   const data = new GarminData(store, client);
   const retry = garminRetry(sleep, log);
+  await retry(() => client.signIn());
   const today = localToday();
   const recentStart = addDays(today, -(RECENT_DAYS - 1));
   const syncedThrough = store.state(SYNCED_THROUGH);

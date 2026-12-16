@@ -104,6 +104,10 @@ export class GarminClient {
 
   constructor(private readonly readApiKey: () => Promise<string>) {}
 
+  async signIn(): Promise<void> {
+    await this.#bearerToken();
+  }
+
   async searchActivities(range: DateRange): Promise<SummarizedActivity[]> {
     const activities: SummarizedActivity[] = [];
     for (const chunk of splitDateRange(range)) {

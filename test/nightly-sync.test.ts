@@ -118,6 +118,33 @@ describe("nightlySync", () => {
     expect(waits).toEqual([]);
   });
 
+  it("stops at once, with Garmin's reason, when the API key is rejected", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    let requests = 0;
+    vi.stubGlobal("fetch", () => {
+      requests++;
+      return Promise.resolve(new Response("no", { status: 401 }));
+    });
+    at("2026-12-02");
+    await expect(sync(store)).rejects.toThrow(/rejected the personal API key/);
+    expect(requests).toBe(1);
+  });
+
+  it("asks again when Garmin fails temporarily while signing in", async () => {
+    const store = new Store(openDatabase(":memory:"));
+    stubAccount({ activities: [firstRun] });
+    const garmin = globalThis.fetch;
+    let refused = false;
+    vi.stubGlobal("fetch", (url: URL) => {
+      if (refused || !url.pathname.startsWith("/personalapitoken-service")) return garmin(url);
+      refused = true;
+      return Promise.resolve(new Response("down", { status: 503 }));
+    });
+    at("2026-12-02");
+    expect(await sync(store)).toEqual([]);
+    expect(waits).toEqual([30_000]);
+  });
+
   it("reports an activity file it cannot read once, and does not download it again the next night", async () => {
     const store = new Store(openDatabase(":memory:"));
     stubAccount({ activities: [activity(3, "2026-12-01", "running")] });
