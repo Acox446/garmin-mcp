@@ -239,6 +239,24 @@ describe("data freshness", () => {
     });
   });
 
+  it("leaves days that have not happened out of get_hrv", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/hrv-service")) {
+        return Response.json({ hrvSummaries: [{ calendarDate: YESTERDAY, lastNightAvg: 60 }] });
+      }
+      return Response.json({ data: [] });
+    });
+    const hrv = await callJson("get_hrv", { start_date: YESTERDAY, end_date: "2026-12-09" });
+    expect(hrv["range"]).toEqual({ start: YESTERDAY, end: "2026-12-09" });
+    expect(hrv["missing_dates"]).toEqual([TODAY]);
+    expect(hrv["days"]).toMatchObject([
+      { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 60 },
+      { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: 60 },
+    ]);
+    expect(await callJson("get_hrv", { start_date: "2026-12-08", end_date: "2026-12-09" })).toMatchObject({ days: [] });
+  });
+
   it("wraps the activity list with the upload time", async () => {
     freezeMadridEvening();
     stubDailyData(syncedToday);
