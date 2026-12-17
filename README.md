@@ -94,7 +94,7 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries |
 | `get_activity_laps(id)` | Per lap from the FIT file: trigger, duration, distance, pace, avg/max HR, cadence. Also a run analysis: efficiency, aerobic decoupling, HR drift, pace variability, rest-free best efforts. |
 | `get_sleep(start_date?, end_date?, detail?)` | Per night: total, deep, light, REM, awake, score, start/end, Garmin's sleep need; in full also the score factors, breathing rate, sleep stress, average HR, awakenings and naps |
-| `get_hrv(start_date?, end_date?)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night rolling mean |
+| `get_hrv(start_date?, end_date?)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night mean (log scale, at least 3 nights, computed like the one `get_readiness` compares with the baseline) |
 | `get_daily_summary(start_date?, end_date?, detail?)` | Resting HR, stress, Body Battery, steps, intensity minutes, calories; in full also minutes per stress band, Body Battery charge/drain events and breathing rate |
 | `get_vo2max(start_date?, end_date?)` | Daily VO2 max (running/generic, cycling) |
 | `get_hr_zones()` | Configured HR zones per sport |

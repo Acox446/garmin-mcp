@@ -248,7 +248,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get HRV",
       description:
-        `Call when the user asks about heart-rate variability over given nights. Returns per night: average HRV (ms), 5-minute high, Garmin's status, weekly average and feedback, Garmin's baseline for the weekly average (LOW below low_below_ms, BALANCED from balanced_from_ms to balanced_to_ms, else UNBALANCED; null for about 3 weeks) and a 7-night rolling mean. ${MISSING_NOTE} ${FRESHNESS_NOTE} ${DEFAULT_RANGE} To see it as a chart, use show_hrv_chart.`,
+        `Call when the user asks about heart-rate variability over given nights. Returns per night: average HRV (ms), 5-minute high, Garmin's status, weekly average and feedback, Garmin's baseline for the weekly average (LOW below low_below_ms, BALANCED from balanced_from_ms to balanced_to_ms, else UNBALANCED; null for about 3 weeks) and rolling_7_night_mean_ms, the mean of the 7 nights ending that date on the log scale (null under 3 nights), computed like get_readiness's HRV mean_7d. ${MISSING_NOTE} ${FRESHNESS_NOTE} ${DEFAULT_RANGE} To see it as a chart, use show_hrv_chart.`,
       inputSchema: dateRange,
       annotations: READ_ONLY,
     },
