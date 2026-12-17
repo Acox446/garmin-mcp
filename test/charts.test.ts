@@ -31,8 +31,8 @@ describe("hrvChart", () => {
       { start: "2026-12-06", end: "2026-12-07" },
     );
     expect(chart.nights).toEqual([
-      { date: "2026-12-06", last_night_avg_ms: 60, rolling_7_night_mean_ms: 50, balanced_from_ms: 45, balanced_to_ms: 60 },
-      { date: "2026-12-07", last_night_avg_ms: null, rolling_7_night_mean_ms: 55, balanced_from_ms: null, balanced_to_ms: null },
+      { date: "2026-12-06", last_night_avg_ms: 60, rolling_7_night_mean_ms: 49.3, balanced_from_ms: 45, balanced_to_ms: 60 },
+      { date: "2026-12-07", last_night_avg_ms: null, rolling_7_night_mean_ms: null, balanced_from_ms: null, balanced_to_ms: null },
     ]);
   });
 });

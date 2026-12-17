@@ -1,3 +1,4 @@
+import { hrvMean7d } from "./analytics/readiness.js";
 import { addDays, eachDate, localDateOfGarminGmt, localDateTime, parseGarminGmt, type DateRange } from "./dates.js";
 import type {
   ActivityDetail,
@@ -362,7 +363,7 @@ export function hrvView(nights: HrvSummary[], dates: string[]) {
         balanced_from_ms: baseline.balancedLow ?? null,
         balanced_to_ms: baseline.balancedUpper ?? null,
       })),
-      rolling_7_night_mean_ms: window.length === 0 ? null : round(window.reduce((a, b) => a + b, 0) / window.length, 1),
+      rolling_7_night_mean_ms: hrvMean7d(window),
       rolling_7_night_count: window.length,
     };
   });

@@ -240,6 +240,29 @@ describe("data freshness", () => {
     });
   });
 
+  it("reports the same 7-night HRV mean from get_hrv and get_readiness", async () => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/hrv-service")) {
+        return Response.json({
+          hrvSummaries: [
+            { calendarDate: "2026-12-04", lastNightAvg: 20 },
+            { calendarDate: "2026-12-05", lastNightAvg: 80 },
+            { calendarDate: YESTERDAY, lastNightAvg: 80 },
+          ],
+        });
+      }
+      if (url.pathname.startsWith("/usersummary-service")) {
+        return Response.json({ data: [{ calendarDate: "2026-12-01", includesWellnessData: true }] });
+      }
+      return Response.json([]);
+    });
+    const hrv = await callJson("get_hrv", { start_date: YESTERDAY, end_date: YESTERDAY });
+    const readiness = await callJson("get_readiness", { date: YESTERDAY, detail: "full" });
+    expect(hrv["days"]).toMatchObject([{ rolling_7_night_mean_ms: 50.4 }]);
+    expect(readiness["baselines"]).toMatchObject({ hrv: { mean_7d: 50.4 } });
+  });
+
   it("leaves days that have not happened out of get_hrv", async () => {
     freezeMadridEvening();
     stubGarmin((url) => {
@@ -252,8 +275,8 @@ describe("data freshness", () => {
     expect(hrv["range"]).toEqual({ start: YESTERDAY, end: "2026-12-09" });
     expect(hrv["missing_dates"]).toEqual([TODAY]);
     expect(hrv["days"]).toMatchObject([
-      { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 60 },
-      { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: 60 },
+      { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: null },
+      { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: null },
     ]);
     expect(await callJson("get_hrv", { start_date: "2026-12-08", end_date: "2026-12-09" })).toMatchObject({ days: [] });
   });
@@ -576,6 +599,7 @@ describe("chart tools", () => {
         return Response.json({
           hrvSummaries: [
             { calendarDate: "2026-11-30", lastNightAvg: 40 },
+            { calendarDate: "2026-12-03", lastNightAvg: 50 },
             { calendarDate: YESTERDAY, lastNightAvg: 60 },
           ],
         });
@@ -588,8 +612,8 @@ describe("chart tools", () => {
     });
     expect(result.structuredContent).toMatchObject({
       nights: [
-        { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 50 },
-        { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: 60 },
+        { date: YESTERDAY, last_night_avg_ms: 60, rolling_7_night_mean_ms: 49.3 },
+        { date: TODAY, last_night_avg_ms: null, rolling_7_night_mean_ms: null },
       ],
     });
   });

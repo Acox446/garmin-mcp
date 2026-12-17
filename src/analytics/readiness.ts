@@ -50,6 +50,14 @@ function datesBetween(start: string, end: string, historyStart: string): string[
   return from > end ? [] : eachDate({ start: from, end });
 }
 
+function meanOfRecent(values: number[]): number | null {
+  return values.length >= MIN_RECENT_DAYS ? mean(values) : null;
+}
+
+export function hrvMean7d(nights: number[]): number | null {
+  return mapPresent(meanOfRecent(nights.map(Math.log)), (logMean) => round(Math.exp(logMean), MEASURES.hrv.decimals));
+}
+
 type Comparison = ReturnType<typeof compare>;
 
 type Measure = { log: boolean; decimals: number; minSd: number };
@@ -68,7 +76,7 @@ function compare(values: Series, asOf: string, historyStart: string, { log, deci
   const pick = (dates: string[]) => present(dates.map((date) => values.get(date))).map(scale);
   const recent = pick(datesBetween(addDays(asOf, -(RECENT_DAYS - 1)), asOf, historyStart));
   const past = pick(datesBetween(addDays(asOf, -(RECENT_DAYS + BASELINE_DAYS - 1)), addDays(asOf, -RECENT_DAYS), historyStart));
-  const recentMean = recent.length >= MIN_RECENT_DAYS ? mean(recent) : null;
+  const recentMean = meanOfRecent(recent);
   const pastMean = past.length >= MIN_BASELINE_DAYS ? mean(past) : null;
   const band = pastMean === null ? null : { mean: pastMean, sd: Math.max(sampleSd(past) ?? 0, minSd) };
   const low = band === null ? null : band.mean - BAND_SD * band.sd;

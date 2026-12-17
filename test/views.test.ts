@@ -216,7 +216,7 @@ describe("activity pace", () => {
 });
 
 describe("hrvView", () => {
-  it("computes the rolling mean over the 7 calendar nights ending each date, skipping missing nights", () => {
+  it("gives the log-scale mean of the 7 calendar nights ending each date, once 3 of them have a value", () => {
     const dates = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"];
     const nights = [
       { calendarDate: "2026-12-01", lastNightAvg: 60 },
@@ -225,7 +225,7 @@ describe("hrvView", () => {
       { calendarDate: "2026-12-08", lastNightAvg: 90 },
     ];
     const view = hrvView(nights, dates);
-    expect(view.map((night) => night.rolling_7_night_mean_ms)).toEqual([60, 65, 65, 70, 70, 70, 70, 80]);
+    expect(view.map((night) => night.rolling_7_night_mean_ms)).toEqual([null, null, null, 69.5, 69.5, 69.5, 69.5, 79.6]);
     expect(view[7]?.rolling_7_night_count).toBe(3);
     expect(view[2]?.last_night_avg_ms).toBeNull();
   });
