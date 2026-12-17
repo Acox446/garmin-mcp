@@ -69,6 +69,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
 - **Read-only to Garmin:** the server only writes to its own database, for OAuth state and race goals.
 - **Not exposed:** the server listens on `127.0.0.1` only, and the tunnel is the single way in.
+- **Sign-in:** tokens and client secrets are stored only as hashes. A refresh token presented a second time ends that whole sign-in, so Claude has to be connected again. Clients that never completed a sign-in are deleted a day after they last asked for consent.
 
 ## Tools
 

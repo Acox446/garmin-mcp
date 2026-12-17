@@ -21,7 +21,7 @@ import {
 import type { GithubUser } from "./github.js";
 import type { Response } from "express";
 import pkceChallenge, { generateChallenge } from "pkce-challenge";
-import { CONSENT_PAGE_CSP, consentPage } from "./consent-page.js";
+import { consentPage, consentPageCsp } from "./consent-page.js";
 import { newSecret, type Grant, type OAuthStore, type PendingAuthorization } from "./oauth-store.js";
 
 export const BROWSER_COOKIE = "garmin_mcp_auth";
@@ -37,7 +37,6 @@ function isAllowedRedirectUri(uri: string): boolean {
   const url = new URL(uri);
   return ALLOWED_REDIRECT_URIS.has(uri) || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
 }
-
 
 export type UpstreamIdentity = {
   authorizeUrl(state: string, codeChallenge: string): URL;
@@ -73,8 +72,13 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     };
   }
 
+  acceptsClientSecret(clientId: string, secret: string | undefined): boolean {
+    return this.options.store.acceptsClientSecret(clientId, secret);
+  }
+
   async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
     const resource = this.#resolveResource(params.resource);
+    this.options.store.markActive(client.client_id);
     const consentId = newSecret();
     const browserSecret = newSecret();
     const { code_verifier } = await pkceChallenge();
@@ -103,7 +107,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     });
     res
       .status(200)
-      .set({ "Content-Security-Policy": CONSENT_PAGE_CSP, "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
+      .set({ "Content-Security-Policy": consentPageCsp(params.redirectUri), "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
       .type("html")
       .send(consentPage(client.client_name ?? "An unnamed client", params.redirectUri, consentId));
   }
@@ -177,8 +181,9 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     if (resource !== undefined && this.#resolveResource(resource) !== grant.resource) {
       throw new InvalidTargetError("resource does not match the authorization request");
     }
+    this.options.store.markSignedIn(client.client_id);
     const { scopes, githubUserId } = grant;
-    return Promise.resolve(this.#issueTokens(client.client_id, { scopes, resource: grant.resource, githubUserId }));
+    return Promise.resolve(this.#issueTokens(client.client_id, randomUUID(), { scopes, resource: grant.resource, githubUserId }));
   }
 
   exchangeRefreshToken(
@@ -187,8 +192,13 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     scopes?: string[],
     resource?: URL,
   ): Promise<OAuthTokens> {
-    const stored = this.options.store.token(refreshToken, "refresh", Date.now());
+    const stored = this.options.store.refreshToken(refreshToken, Date.now());
     if (stored === undefined || stored.clientId !== client.client_id) {
+      throw new InvalidGrantError("Invalid or expired refresh token");
+    }
+    if (stored.used) {
+      this.options.store.deleteTokenFamily(stored.familyId);
+      console.warn(`${new Date().toISOString()} A used refresh token was presented again; that sign-in is revoked`);
       throw new InvalidGrantError("Invalid or expired refresh token");
     }
     if (resource !== undefined && this.#resolveResource(resource) !== stored.grant.resource) {
@@ -197,12 +207,14 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     if (scopes?.some((scope) => !stored.grant.scopes.includes(scope))) {
       throw new InvalidGrantError("Requested scopes exceed the original grant");
     }
-    this.options.store.deleteToken(refreshToken);
-    return Promise.resolve(this.#issueTokens(client.client_id, { ...stored.grant, scopes: scopes ?? stored.grant.scopes }));
+    this.options.store.markRefreshTokenUsed(refreshToken);
+    return Promise.resolve(
+      this.#issueTokens(client.client_id, stored.familyId, { ...stored.grant, scopes: scopes ?? stored.grant.scopes }),
+    );
   }
 
   verifyAccessToken(token: string): Promise<AuthInfo> {
-    const stored = this.options.store.token(token, "access", Date.now());
+    const stored = this.options.store.accessToken(token, Date.now());
     if (stored === undefined) throw new OAuthError(OAuthErrorCode.InvalidToken, "Invalid or expired access token");
     if (stored.grant.githubUserId !== this.options.allowedGithubUserId) {
       throw new OAuthError(OAuthErrorCode.InvalidToken, "Token owner is no longer allowed");
@@ -244,12 +256,12 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     return expected;
   }
 
-  #issueTokens(clientId: string, grant: Grant): OAuthTokens {
+  #issueTokens(clientId: string, familyId: string, grant: Grant): OAuthTokens {
     const now = Date.now();
     const accessToken = newSecret();
     const refreshToken = newSecret();
-    this.options.store.saveToken(accessToken, { kind: "access", clientId, grant, expiresAt: now + ACCESS_TOKEN_TTL_MS });
-    this.options.store.saveToken(refreshToken, { kind: "refresh", clientId, grant, expiresAt: now + REFRESH_TOKEN_TTL_MS });
+    this.options.store.saveToken(accessToken, "access", { clientId, familyId, grant, expiresAt: now + ACCESS_TOKEN_TTL_MS });
+    this.options.store.saveToken(refreshToken, "refresh", { clientId, familyId, grant, expiresAt: now + REFRESH_TOKEN_TTL_MS });
     return {
       access_token: accessToken,
       token_type: "Bearer",
