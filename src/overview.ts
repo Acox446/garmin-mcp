@@ -77,7 +77,7 @@ function loadToday({
   return { fitness_ctl, fatigue_atl, form_tsb, ramp_7d, acute_chronic_ratio, load_spike, load_7d };
 }
 
-function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals, keyExpiry }: TodayData) {
+export function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals, keyExpiry }: TodayData) {
   return {
     date: today,
     watch_data_through: watchDataThrough,
@@ -96,7 +96,7 @@ function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, 
   };
 }
 
-async function fetchToday(data: GarminData, goals: GoalStore, today: string): Promise<TodayData> {
+export async function fetchToday(data: GarminData, goals: GoalStore, today: string): Promise<TodayData> {
   const readiness = await readinessReport(data, today);
   const load = await trainingLoadReport(data, today);
   const todayOnly = { start: today, end: today };
