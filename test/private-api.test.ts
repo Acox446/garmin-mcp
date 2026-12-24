@@ -89,9 +89,27 @@ describe("private API", () => {
     expect(status).toBe(200);
     const history = JSON.parse(body) as Record<string, unknown[]>;
     expect(history["range"]).toEqual({ start: addDays(TODAY, -6), end: TODAY });
-    for (const part of ["sleep", "hrv", "daily", "load", "activities"]) expect(history[part]).toHaveLength(7);
+    for (const part of ["sleep", "load", "activities"]) expect(history[part]).toHaveLength(7);
     expect(body).not.toContain(PRIVATE_NAME);
     expect(body).not.toMatch(/latitude/i);
+  });
+
+  it("averages each day over the 7 days ending on it, reaching back before the first day asked for", async () => {
+    const restingHr = new Map(DAYS.map((date, index) => [date, 40 + index]));
+    stubGarmin((url) =>
+      url.pathname.startsWith("/usersummary-service")
+        ? Response.json({
+            data: DAYS.filter((date) => within(url, date)).map((date) => ({
+              ...dailySummary(date),
+              heartRate: { restingValue: restingHr.get(date) },
+            })),
+          })
+        : garmin(url),
+    );
+    const history = JSON.parse((await get("/history?days=7")).body) as { trends: { resting_hr: unknown[] } };
+    const today = JSON.parse((await get("/today")).body) as { readiness: { baselines: { resting_hr: { mean_7d: number } } } };
+    expect(history.trends.resting_hr[0]).toEqual({ date: addDays(TODAY, -6), value: 58, mean_7d: 55 });
+    expect(history.trends.resting_hr[6]).toEqual({ date: TODAY, value: 64, mean_7d: today.readiness.baselines.resting_hr.mean_7d });
   });
 
   it.each(["/history", "/history?days=6", "/history?days=93", "/history?days=x"])("refuses %s", async (path) => {

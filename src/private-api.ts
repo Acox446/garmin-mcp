@@ -1,14 +1,15 @@
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
+import { readinessTrends, TREND_LEAD_IN_DAYS } from "./analytics/readiness.js";
 import { sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import { addDays, localToday, type DateRange } from "./dates.js";
+import { addDays, eachDate, localToday, within, type DateRange } from "./dates.js";
 import { GarminTemporarilyUnavailable } from "./garmin/client.js";
 import type { GoalStore } from "./goals.js";
 import { dailyLoadReport, readinessSummary, trainingLoadSummary } from "./insights.js";
 import { fetchToday, todayAnswer } from "./overview.js";
-import { activityListItem, dailySummaryBriefView, hrvDays, hrvFetchRange, sleepBriefView } from "./views.js";
+import { activityListItem, sleepBriefView } from "./views.js";
 
 const WEEK_DAYS = 7;
 const PREVIOUS_WEEKS = 4;
@@ -39,18 +40,18 @@ async function today(data: GarminData, goals: GoalStore) {
 
 async function history(data: GarminData, range: DateRange) {
   const load = await dailyLoadReport(data, range);
-  const [sleep, hrv, summaries, activities] = await Promise.all([
-    data.daily("sleep", range),
-    data.daily("hrv", hrvFetchRange(range)),
-    data.daily("daily_summary", range),
+  const withLeadIn = { start: addDays(range.start, -TREND_LEAD_IN_DAYS), end: range.end };
+  const [sleep, hrv, days, activities] = await Promise.all([
+    data.daily("sleep", withLeadIn),
+    data.daily("hrv", withLeadIn),
+    data.daily("daily_summary", withLeadIn),
     data.activities(range),
   ]);
   return {
     range,
     history_start: load.history_start,
-    sleep: sleep.map(sleepBriefView),
-    hrv: hrvDays(hrv, range),
-    daily: summaries.map(dailySummaryBriefView),
+    trends: readinessTrends({ hrv, sleep, days }, eachDate(range)),
+    sleep: sleep.filter((night) => within(range, night.calendarDate)).map(sleepBriefView),
     load: load.days,
     activities: activities.map(activityListItem),
   };
