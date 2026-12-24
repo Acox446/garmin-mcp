@@ -21,6 +21,8 @@
     <string>__TIME_ZONE__</string>
     <key>GARMIN_MCP_PORT</key>
     <string>__PORT__</string>
+    <key>GARMIN_MCP_PRIVATE_API_PORT</key>
+    <string>__PRIVATE_API_PORT__</string>
     <key>GARMIN_MCP_PUBLIC_URL</key>
     <string>__PUBLIC_URL__</string>
     <key>GARMIN_MCP_ALLOWED_GITHUB_USER_ID</key>

@@ -112,6 +112,43 @@ function compare(values: Series, asOf: string, historyStart: string, { log, deci
   };
 }
 
+type DailyInputs = Pick<ReadinessInputs, "hrv" | "sleep" | "days">;
+
+function dailySeries({ hrv, sleep, days }: DailyInputs): Record<keyof typeof MEASURES, Series> {
+  return {
+    hrv: series(hrv, (night) => night.calendarDate, (night) => night.lastNightAvg),
+    resting_hr: series(days, (day) => day.calendarDate, (day) => day.heartRate?.restingValue),
+    sleep_hours: series(sleep, (night) => night.calendarDate, (night) => mapPresent(night.sleepTimeSeconds, (s) => s / 3600)),
+    breathing: series(sleep, (night) => night.calendarDate, (night) => night.averageRespirationValue),
+    stress: series(days, (day) => day.calendarDate, (day) => day.stress?.avgLevel),
+  };
+}
+
+export const TREND_LEAD_IN_DAYS = RECENT_DAYS - 1;
+
+function trendOf(values: Series, dates: string[], { log, decimals }: Measure) {
+  return dates.map((date) => {
+    const week = present(eachDate({ start: addDays(date, -TREND_LEAD_IN_DAYS), end: date }).map((day) => values.get(day)));
+    const weekMean = meanOfRecent(log ? week.map(Math.log) : week);
+    return {
+      date,
+      value: mapPresent(values.get(date), (value) => round(value, decimals)),
+      mean_7d: mapPresent(weekMean, (average) => round(log ? Math.exp(average) : average, decimals)),
+    };
+  });
+}
+
+export function readinessTrends(inputs: DailyInputs, dates: string[]) {
+  const values = dailySeries(inputs);
+  return {
+    hrv: trendOf(values.hrv, dates, MEASURES.hrv),
+    resting_hr: trendOf(values.resting_hr, dates, MEASURES.resting_hr),
+    sleep_hours: trendOf(values.sleep_hours, dates, MEASURES.sleep_hours),
+    breathing: trendOf(values.breathing, dates, MEASURES.breathing),
+    stress: trendOf(values.stress, dates, MEASURES.stress),
+  };
+}
+
 function sleepDebt(sleep: DailySleep[], dates: string[]) {
   const nights = sleep.filter((night) => dates.includes(night.calendarDate));
   const debts = nights.flatMap((night) => {
@@ -187,28 +224,16 @@ function illnessWatch(asOf: string, rhr: Series, hrv: Series, breathing: Series,
 }
 
 export function readiness({ asOf, historyStart, hrv, sleep, days, load }: ReadinessInputs) {
-  const hrvSeries = series(hrv, (night) => night.calendarDate, (night) => night.lastNightAvg);
-  const rhrSeries = series(days, (day) => day.calendarDate, (day) => day.heartRate?.restingValue);
-  const breathingSeries = series(sleep, (night) => night.calendarDate, (night) => night.averageRespirationValue);
+  const values = dailySeries({ hrv, sleep, days });
   const comparisons = {
-    hrv: compare(hrvSeries, asOf, historyStart, MEASURES.hrv),
-    resting_hr: compare(rhrSeries, asOf, historyStart, MEASURES.resting_hr),
-    sleep_hours: compare(
-      series(sleep, (night) => night.calendarDate, (night) => mapPresent(night.sleepTimeSeconds, (s) => s / 3600)),
-      asOf,
-      historyStart,
-      MEASURES.sleep_hours,
-    ),
-    breathing: compare(breathingSeries, asOf, historyStart, MEASURES.breathing),
-    stress: compare(
-      series(days, (day) => day.calendarDate, (day) => day.stress?.avgLevel),
-      asOf,
-      historyStart,
-      MEASURES.stress,
-    ),
+    hrv: compare(values.hrv, asOf, historyStart, MEASURES.hrv),
+    resting_hr: compare(values.resting_hr, asOf, historyStart, MEASURES.resting_hr),
+    sleep_hours: compare(values.sleep_hours, asOf, historyStart, MEASURES.sleep_hours),
+    breathing: compare(values.breathing, asOf, historyStart, MEASURES.breathing),
+    stress: compare(values.stress, asOf, historyStart, MEASURES.stress),
   };
   const sleepView = sleepSummary(sleep, asOf, historyStart);
-  const illness = illnessWatch(asOf, rhrSeries, hrvSeries, breathingSeries, comparisons);
+  const illness = illnessWatch(asOf, values.resting_hr, values.hrv, values.breathing, comparisons);
 
   const flags: Flag[] = [];
   if (comparisons.hrv.flag === "low") {

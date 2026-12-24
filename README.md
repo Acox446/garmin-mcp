@@ -140,6 +140,17 @@ These tools take a range of up to 92 days ending no later than today, by default
 | `server_status()` | Whether Garmin answers right now, how far today's watch upload reaches, the newest cached date per data type, the last nightly sync, the Garmin key's recorded expiry date and days left, and notes on what to do |
 | `refresh_data(start_date, end_date)` | Reads the given days again from Garmin and replaces what the cache holds for them, for days more than a week old that changed in Garmin Connect afterwards; returns the records read per data type |
 
+### Private API
+
+With `PRIVATE_API_PORT` set, the server also answers plain JSON on a second port, for a dashboard running on the same Mac. It has no sign-in: it listens on `127.0.0.1` only, refuses requests addressed to any other host name, and the tunnel does not publish it. Any program on the Mac can read it, so a front end that shares it further must check who is asking. Its numbers come from the same code as the tools.
+
+| Request | Returns |
+| --- | --- |
+| `GET /today` | `get_today`, with the last 7 days' activities, the full `get_readiness` and `get_training_load` summaries and `previous_weeks_load`: the load of each complete 7-day block before the current one, newest first, up to 4 |
+| `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, plus the nights |
+
+When Garmin fails temporarily it answers 503 with the reason in `error`.
+
 ### Garmin endpoints used
 
 All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Personal API specification (available from Garmin Connect, not redistributed here):
@@ -182,6 +193,7 @@ The API key is exchanged for a short-lived bearer token at `/personalapitoken-se
    | `TIME_ZONE` | IANA time zone that defines your days, e.g. `Europe/Madrid` |
    | `LABEL_PREFIX` | Prefix for the launchd labels, e.g. `com.yourname.garmin-mcp` |
    | `PORT`, `TUNNEL_NAME` | Local port and Cloudflare tunnel name |
+   | `PRIVATE_API_PORT` | Optional. Port for the [private API](#private-api), different from `PORT`. Leave empty to keep it off |
    | `SYNC_MONITOR_URL` | Optional. Ping address of a [healthchecks.io](https://healthchecks.io) check that emails you when the nightly sync fails or does not run; see [Operating](#operating). Leave empty for no alerts |
 
 3. **Garmin key.** Create a key at <https://connect.garmin.com/app/settings/personalApiToken> (it is shown only once and expires after at most a year), then run `scripts/set-garmin-key.sh`. The script checks the key against Garmin before storing it in the Keychain, then asks for the expiry date shown on Garmin's key page.
@@ -251,6 +263,7 @@ npm run build       # server to dist/, chart view to dist/ui/charts.html
 To run the server or sync outside launchd, set:
 - `GARMIN_MCP_DATA_DIR` and `GARMIN_MCP_TIME_ZONE` (both commands);
 - optionally `GARMIN_MCP_SYNC_MONITOR_URL` (the sync);
+- optionally `GARMIN_MCP_PRIVATE_API_PORT` (the server);
 - `GARMIN_MCP_PORT`, `GARMIN_MCP_PUBLIC_URL` and `GARMIN_MCP_ALLOWED_GITHUB_USER_ID` (the server).
 
 The tests set the time zone to `Europe/Madrid` and stub every network call.
@@ -267,6 +280,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/register.ts` | The list of tools and the instructions sent to Claude |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | Data, analysis and goal tools and the JSON they return |
 | `src/overview.ts` | `get_today` and `get_athlete_context` |
+| `src/private-api.ts` | The optional JSON API for a local dashboard |
 | `src/compare.ts`, `src/periods.ts`, `src/trend.ts`, `src/activity-comparison.ts`, `src/metrics.ts` | Comparison and trend tools |
 | `src/status.ts` | `server_status` and the Garmin key expiry warnings |
 | `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |

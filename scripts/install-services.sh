@@ -34,6 +34,7 @@ install_agent() {
     -e "s|__PROJECT__|$project|g" -e "s|__HOME__|$HOME|g" -e "s|__PORT__|$PORT|g" -e "s|__TUNNEL_NAME__|$TUNNEL_NAME|g" \
     -e "s|__PUBLIC_URL__|https://$PUBLIC_HOSTNAME|g" -e "s|__GITHUB_USER_ID__|$GITHUB_USER_ID|g" \
     -e "s|__LABEL__|$label|g" -e "s|__TIME_ZONE__|$TIME_ZONE|g" -e "s|__SYNC_MONITOR_URL__|${SYNC_MONITOR_URL:-}|g" \
+    -e "s|__PRIVATE_API_PORT__|${PRIVATE_API_PORT:-}|g" \
     "launchd/$name.plist" > "$agents/$label.plist"
   plutil -lint "$agents/$label.plist" >/dev/null
   launchctl bootout "$domain/$label" 2>/dev/null || true

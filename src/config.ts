@@ -32,9 +32,20 @@ export type ServerConfig = {
   allowedGithubUserId: number;
 };
 
+function portNumber(name: string, value: string): number {
+  const port = Number(value);
+  if (!Number.isInteger(port) || port <= 0) throw new Error(`${name} must be a positive integer`);
+  return port;
+}
+
+export function privateApiPort(): number | undefined {
+  const name = "GARMIN_MCP_PRIVATE_API_PORT";
+  const value = process.env[name];
+  return value === undefined || value === "" ? undefined : portNumber(name, value);
+}
+
 export function serverConfig(): ServerConfig {
-  const port = Number(requiredEnv("GARMIN_MCP_PORT"));
-  if (!Number.isInteger(port) || port <= 0) throw new Error("GARMIN_MCP_PORT must be a positive integer");
+  const port = portNumber("GARMIN_MCP_PORT", requiredEnv("GARMIN_MCP_PORT"));
   const allowedGithubUserId = Number(requiredEnv("GARMIN_MCP_ALLOWED_GITHUB_USER_ID"));
   if (!Number.isInteger(allowedGithubUserId)) throw new Error("GARMIN_MCP_ALLOWED_GITHUB_USER_ID must be an integer");
   return {
