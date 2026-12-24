@@ -1,14 +1,16 @@
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
+import { effortMinutes } from "./analytics/patterns.js";
 import { readinessTrends, TREND_LEAD_IN_DAYS } from "./analytics/readiness.js";
 import { sum } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import { addDays, eachDate, localToday, within, type DateRange } from "./dates.js";
 import { GarminTemporarilyUnavailable } from "./garmin/client.js";
 import type { GoalStore } from "./goals.js";
-import { dailyLoadReport, readinessSummary, trainingLoadSummary } from "./insights.js";
+import { dailyLoadReport, patternsReport, readinessSummary, runningReport, trainingLoadSummary } from "./insights.js";
 import { fetchToday, todayAnswer } from "./overview.js";
+import { mapPresent } from "./units.js";
 import { activityListItem, sleepBriefView } from "./views.js";
 
 const WEEK_DAYS = 7;
@@ -44,16 +46,29 @@ async function today(data: GarminData, goals: GoalStore) {
 
 async function history(data: GarminData, range: DateRange) {
   const withLeadIn = { start: addDays(range.start, -TREND_LEAD_IN_DAYS), end: range.end };
-  const [sleep, hrv, days] = await Promise.all([
+  const [sleep, hrv, days, activities] = await Promise.all([
     data.daily("sleep", withLeadIn),
     data.daily("hrv", withLeadIn),
     data.daily("daily_summary", withLeadIn),
+    data.activities(range),
   ]);
   return {
     range,
     trends: readinessTrends({ hrv, sleep, days }, eachDate(range)),
     sleep: sleep.filter((night) => within(range, night.calendarDate)).map(sleepBriefView),
+    activities: activities.map((activity) => ({
+      ...activityListItem(activity),
+      ...effortMinutes([activity]),
+      body_battery_cost: mapPresent(activity.differenceBodyBattery, (change) => -change),
+    })),
   };
+}
+
+async function patterns(data: GarminData, goals: GoalStore) {
+  const date = localToday();
+  const report = await patternsReport(data, date);
+  const { method, ...running_performance } = await runningReport(data, goals, date);
+  return { ...report, running_performance };
 }
 
 async function answer(req: Request, res: Response, read: () => Promise<unknown>): Promise<void> {
@@ -69,6 +84,7 @@ async function answer(req: Request, res: Response, read: () => Promise<unknown>)
 export function createPrivateApi(data: GarminData, goals: GoalStore): Express {
   const app = createMcpExpressApp({ host: "127.0.0.1" });
   app.get("/today", (req, res) => answer(req, res, () => today(data, goals)));
+  app.get("/patterns", (req, res) => answer(req, res, () => patterns(data, goals)));
   app.get("/history", (req, res) => {
     const query = historyQuery.safeParse(req.query);
     if (!query.success) {

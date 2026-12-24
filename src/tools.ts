@@ -4,6 +4,7 @@ import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import {
+  patternsReport,
   readinessReport,
   readinessSummary,
   runningReport,
@@ -339,6 +340,21 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     async ({ date, detail }) => {
       const report = await readinessReport(data, date ?? localToday());
       return json(detail === "full" ? report : readinessSummary(report));
+    },
+  );
+
+  server.registerTool(
+    "get_patterns",
+    {
+      title: "Get patterns",
+      description:
+        `Call when the user asks what affects their sleep or recovery, what a kind of session costs them, when to go to bed, how much training is usual for them, or what stands out lately. Returns, from up to 90 days: usual sleep times, tonight's bedtime for Garmin's sleep need and the weekend shift; the training load that keeps the week in the user's usual range; Body Battery cost per sport; hard-day spacing; the 28-day easy/moderate/hard split of running and the longest run; how nights after hard days and late finishes, and days after short nights, differ, each with a likely range and result null until there are enough days; unusual days. These are associations in one person's data, never causes. detail "full" adds a method string. Defaults to today.`,
+      inputSchema: analysisInput,
+      annotations: READ_ONLY,
+    },
+    async ({ date, detail }) => {
+      const { method, ...report } = await patternsReport(data, date ?? localToday());
+      return json(detail === "full" ? { ...report, method } : report);
     },
   );
 

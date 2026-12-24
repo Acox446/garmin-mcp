@@ -4,6 +4,7 @@ import type { SummarizedActivity } from "../garmin/schemas.js";
 import { raceGoalView, type RaceGoal } from "../goals.js";
 import { formatPace, mapPresent, round } from "../units.js";
 import { formatDuration } from "../views.js";
+import { median } from "./stats.js";
 
 export const RUNNING_WINDOW_DAYS = 90;
 const RUN_TYPE = /run/;
@@ -116,13 +117,6 @@ function fastestRace(runs: SummarizedActivity[]) {
       : [],
   );
   return races.reduce<(typeof races)[number] | null>((best, race) => (best === null || race.vdot > best.vdot ? race : best), null);
-}
-
-function median(values: number[]): number | null {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  if (sorted.length === 0) return null;
-  return sorted.length % 2 === 1 ? (sorted[middle] ?? null) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
 export type HeartRateReference = { maxHr: number; restingHr: number };

@@ -100,6 +100,14 @@ describe("private API", () => {
     expect(body).not.toMatch(/latitude/i);
   });
 
+  it("answers patterns without activity names or coordinates", async () => {
+    const { status, body } = await get("/patterns");
+    expect(status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ history_days: 25, usual_load: { days: 25 }, running_performance: { runs_considered: 25 } });
+    expect(body).not.toContain(PRIVATE_NAME);
+    expect(body).not.toMatch(/latitude/i);
+  });
+
   it("averages each day over the 7 days ending on it, reaching back before the first day asked for", async () => {
     const restingHr = new Map(DAYS.map((date, index) => [date, 40 + index]));
     stubGarmin((url) =>
