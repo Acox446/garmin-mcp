@@ -26,10 +26,14 @@ async function previousWeekLoads(data: GarminData, lastDay: string): Promise<num
 }
 
 async function today(data: GarminData, goals: GoalStore) {
-  const facts = await fetchToday(data, goals, localToday());
+  const date = localToday();
+  const facts = await fetchToday(data, goals, date);
   const lastDay = facts.load.last_14_days.at(-1)?.date;
+  const { recent_activities, ...answer } = todayAnswer(facts);
+  const activities = await data.activities({ start: addDays(date, 1 - WEEK_DAYS), end: date });
   return {
-    ...todayAnswer(facts),
+    ...answer,
+    last_7_days_activities: activities.map(activityListItem),
     readiness: readinessSummary(facts.readiness),
     load: {
       ...trainingLoadSummary(facts.load),
@@ -39,21 +43,16 @@ async function today(data: GarminData, goals: GoalStore) {
 }
 
 async function history(data: GarminData, range: DateRange) {
-  const load = await dailyLoadReport(data, range);
   const withLeadIn = { start: addDays(range.start, -TREND_LEAD_IN_DAYS), end: range.end };
-  const [sleep, hrv, days, activities] = await Promise.all([
+  const [sleep, hrv, days] = await Promise.all([
     data.daily("sleep", withLeadIn),
     data.daily("hrv", withLeadIn),
     data.daily("daily_summary", withLeadIn),
-    data.activities(range),
   ]);
   return {
     range,
-    history_start: load.history_start,
     trends: readinessTrends({ hrv, sleep, days }, eachDate(range)),
     sleep: sleep.filter((night) => within(range, night.calendarDate)).map(sleepBriefView),
-    load: load.days,
-    activities: activities.map(activityListItem),
   };
 }
 

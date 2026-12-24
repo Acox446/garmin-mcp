@@ -37,7 +37,11 @@ createApp(config, data, goals, provider, chartsHtml).listen(config.port, "127.0.
 
 const apiPort = privateApiPort();
 if (apiPort !== undefined) {
-  createPrivateApi(data, goals).listen(apiPort, "127.0.0.1", () => {
+  createPrivateApi(data, goals).listen(apiPort, "127.0.0.1", (error) => {
+    if (error !== undefined) {
+      console.error(`${new Date().toISOString()} Private API could not start:`, error);
+      return;
+    }
     console.log(`${new Date().toISOString()} Private API listening on http://127.0.0.1:${String(apiPort)}`);
   });
 }

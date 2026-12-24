@@ -84,12 +84,18 @@ describe("private API", () => {
     });
   });
 
-  it("returns the days asked for, ending today, without names or coordinates", async () => {
+  it("returns the days asked for, ending today", async () => {
     const { status, body } = await get("/history?days=7");
     expect(status).toBe(200);
     const history = JSON.parse(body) as Record<string, unknown[]>;
     expect(history["range"]).toEqual({ start: addDays(TODAY, -6), end: TODAY });
-    for (const part of ["sleep", "load", "activities"]) expect(history[part]).toHaveLength(7);
+    expect(history["sleep"]).toHaveLength(7);
+  });
+
+  it("lists the last 7 days' activities without names or coordinates", async () => {
+    const { body } = await get("/today");
+    const { last_7_days_activities } = JSON.parse(body) as { last_7_days_activities: { date: string }[] };
+    expect(last_7_days_activities.map((item) => item.date)).toEqual(DAYS.slice(-7));
     expect(body).not.toContain(PRIVATE_NAME);
     expect(body).not.toMatch(/latitude/i);
   });
