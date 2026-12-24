@@ -6,6 +6,7 @@ import {
   runningPerformance,
   type HeartRateReference,
 } from "./analytics/running.js";
+import { PATTERN_WINDOW_DAYS, patterns } from "./analytics/patterns.js";
 import { mean, present } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
 import type { RunAnalysis } from "./fit.js";
@@ -72,6 +73,18 @@ export async function readinessReport(data: GarminData, asOf: string) {
 export function readinessSummary(report: Awaited<ReturnType<typeof readinessReport>>) {
   const { method, ...summary } = report;
   return summary;
+}
+
+export async function patternsReport(data: GarminData, asOf: string) {
+  const window = { start: addDays(asOf, -(PATTERN_WINDOW_DAYS - 1)), end: asOf };
+  const [days, sleep, hrv, activities] = await Promise.all([
+    data.daily("daily_summary", window),
+    data.daily("sleep", window),
+    data.daily("hrv", window),
+    data.activities(window),
+  ]);
+  const start = days.find((day) => day.includesWellnessData)?.calendarDate ?? asOf;
+  return patterns({ asOf, historyStart: start, days, sleep, hrv, activities });
 }
 
 const MAX_FILE_DOWNLOADS_PER_CALL = 12;

@@ -53,7 +53,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   discovery, dynamic client registration, consent page,          │
                               │   GitHub sign-in (one allowed user ID), PKCE, rotating tokens     │
                               │ /mcp: streamable HTTP, stateless, bearer auth                     │
-                              │   26 tools ─▶ cache-first data layer + analytics                  │
+                              │   27 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
@@ -77,7 +77,7 @@ Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and times
 
 Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
 
-`get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the three analysis tools, a `method` text that states every formula.
+`get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness`, `get_patterns` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the four analysis tools, a `method` text that states every formula.
 
 ### Start here
 
@@ -106,6 +106,7 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | --- | --- |
 | `get_training_load(date?, detail?)` | Fitness (CTL), fatigue (ATL), form (TSB), ramp, acute:chronic ratio and load-spike flag, monotony/strain, intensity split; in full also the last 14 days of load. Today is counted once it has an activity with training load; until then the figures run through yesterday, so a morning answer does not treat today as a rest day |
 | `get_readiness(date?, detail?)` | Green/amber/red verdict with each flag's rule, personal baselines, sleep debt and regularity, illness watch |
+| `get_patterns(date?, detail?)` | From up to 90 days: usual sleep times and tonight's bedtime, usual training load, Body Battery cost per sport, hard-day spacing, running intensity mix, unusual days, and how nights after hard days or late finishes and days after short nights differ, with a likely range once there are 8 days on each side |
 | `get_running_performance(date?, detail?)` | Best efforts, VDOT and where it came from, race predictions, training paces, efficiency/decoupling of the latest runs (every run in full), gap to each upcoming race goal |
 
 ### Comparisons
@@ -147,7 +148,8 @@ With `PRIVATE_API_PORT` set, the server also answers plain JSON on a second port
 | Request | Returns |
 | --- | --- |
 | `GET /today` | `get_today`, with the last 7 days' activities, the full `get_readiness` and `get_training_load` summaries and `previous_weeks_load`: the load of each complete 7-day block before the current one, newest first, up to 4 |
-| `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, plus the nights |
+| `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, plus the nights and the sessions |
+| `GET /patterns` | `get_patterns` and `get_running_performance` for today |
 
 When Garmin fails temporarily it answers 503 with the reason in `error`.
 
