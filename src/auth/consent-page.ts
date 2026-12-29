@@ -1,3 +1,7 @@
+import { isClientMetadataUrl } from "./client-metadata.js";
+import type { Client } from "./github-provider.js";
+import { isLoopback } from "./redirect-uri.js";
+
 export const CONSENT_PATH = "/oauth/consent";
 
 const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -11,7 +15,17 @@ export function consentPageCsp(redirectUri: string): string {
   return `default-src 'none'; style-src 'unsafe-inline'; form-action ${formRedirects}; frame-ancestors 'none'; base-uri 'none'`;
 }
 
-export function consentPage(clientName: string, redirectUri: string, consentId: string): string {
+function publisher(clientId: string): string {
+  return isClientMetadataUrl(clientId) ? `<p>Its details are published at <code>${escapeHtml(clientId)}</code></p>\n` : "";
+}
+
+function loopbackWarning(redirectUri: string): string {
+  return isLoopback(redirectUri)
+    ? "<p><strong>This address is on your own computer, where any program could be asking.</strong> Allow it only if you just started connecting from there.</p>\n"
+    : "";
+}
+
+export function consentPage(client: Client, redirectUri: string, consentId: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -27,9 +41,9 @@ export function consentPage(clientName: string, redirectUri: string, consentId: 
 </head>
 <body>
 <h1>Allow access to your Garmin data?</h1>
-<p><strong>${escapeHtml(clientName)}</strong> is asking for read-only access to your Garmin training and recovery data.</p>
-<p>After you sign in with GitHub, it will be sent back to:<br><code>${escapeHtml(redirectUri)}</code></p>
-<form method="post" action="${CONSENT_PATH}">
+<p><strong>${escapeHtml(client.client_name ?? "An unnamed client")}</strong> is asking for read-only access to your Garmin training and recovery data.</p>
+${publisher(client.client_id)}<p>After you sign in with GitHub, it will be sent back to:<br><code>${escapeHtml(redirectUri)}</code></p>
+${loopbackWarning(redirectUri)}<form method="post" action="${CONSENT_PATH}">
   <input type="hidden" name="consent_id" value="${escapeHtml(consentId)}">
   <button class="allow" type="submit" name="decision" value="allow">Allow and sign in with GitHub</button>
   <button type="submit" name="decision" value="deny">Deny</button>

@@ -1,7 +1,7 @@
 const CLAUDE_CALLBACKS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-function isLoopback(uri: string): boolean {
+export function isLoopback(uri: string): boolean {
   const url = new URL(uri);
   return url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname);
 }

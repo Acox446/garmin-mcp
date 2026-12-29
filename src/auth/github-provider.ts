@@ -11,6 +11,7 @@ import {
 import type { GithubUser } from "./github.js";
 import type { Response } from "express";
 import pkceChallenge, { generateChallenge, verifyChallenge } from "pkce-challenge";
+import { isClientMetadataUrl, readClientMetadata, type FetchDocument } from "./client-metadata.js";
 import { consentPage, consentPageCsp } from "./consent-page.js";
 import { newSecret, type Grant, type OAuthStore } from "./oauth-store.js";
 import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "./redirect-uri.js";
@@ -26,6 +27,8 @@ export type UpstreamIdentity = {
   identify(code: string, codeVerifier: string): Promise<GithubUser>;
 };
 
+export type Client = Pick<OAuthClientInformationFull, "client_id" | "client_name" | "redirect_uris">;
+
 type RedirectTarget = { redirectUri: string; state?: string | undefined };
 
 type AuthorizationRequest = RedirectTarget & {
@@ -38,6 +41,7 @@ type ProviderOptions = {
   issuerUrl: URL;
   store: OAuthStore;
   github: UpstreamIdentity;
+  fetchDocument: FetchDocument;
   allowedGithubUserId: number;
   resourceUrl: URL;
 };
@@ -64,21 +68,19 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
     return client;
   }
 
-  client(clientId: string): OAuthClientInformationFull {
-    const client = this.options.store.client(clientId);
-    if (client === undefined) throw new OAuthError(OAuthErrorCode.InvalidClient, "Invalid client_id");
-    return client;
+  async client(clientId: string): Promise<Client> {
+    return isClientMetadataUrl(clientId) ? readClientMetadata(this.options.fetchDocument, clientId) : this.#registeredClient(clientId);
   }
 
-  authenticateClient(clientId: string, secret: string | undefined): OAuthClientInformationFull {
-    const client = this.client(clientId);
+  authenticateClient(clientId: string, secret: string | undefined): void {
+    if (isClientMetadataUrl(clientId)) return;
+    this.#registeredClient(clientId);
     if (!this.options.store.acceptsClientSecret(clientId, secret)) {
       throw new OAuthError(OAuthErrorCode.InvalidClient, "Invalid client_secret");
     }
-    return client;
   }
 
-  redirectUri(client: OAuthClientInformationFull, requested: string | undefined): string {
+  redirectUri(client: Client, requested: string | undefined): string {
     const [registered, ...others] = client.redirect_uris;
     if (requested === undefined) {
       if (registered !== undefined && others.length === 0) return registered;
@@ -90,7 +92,7 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
     return requested;
   }
 
-  async authorize(client: OAuthClientInformationFull, params: AuthorizationRequest, res: Response): Promise<void> {
+  async authorize(client: Client, params: AuthorizationRequest, res: Response): Promise<void> {
     const resource = this.#resolveResource(params.resource);
     this.options.store.markActive(client.client_id);
     const consentId = newSecret();
@@ -123,7 +125,7 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
       .status(200)
       .set({ "Content-Security-Policy": consentPageCsp(params.redirectUri), "X-Frame-Options": "DENY" })
       .type("html")
-      .send(consentPage(client.client_name ?? "An unnamed client", params.redirectUri, consentId));
+      .send(consentPage(client, params.redirectUri, consentId));
   }
 
   async decideConsent(consentId: string, browserSecret: string, allow: boolean): Promise<URL | undefined> {
@@ -175,18 +177,18 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
   }
 
   async exchangeAuthorizationCode(
-    client: OAuthClientInformationFull,
+    clientId: string,
     authorizationCode: string,
     codeVerifier: string,
     redirectUri: string | undefined,
     resource: URL | undefined,
   ): Promise<OAuthTokens> {
-    const challenge = this.options.store.codeChallenge(authorizationCode, client.client_id, Date.now());
+    const challenge = this.options.store.codeChallenge(authorizationCode, clientId, Date.now());
     if (challenge === undefined) throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired authorization code");
     if (!(await verifyChallenge(codeVerifier, challenge))) {
       throw new OAuthError(OAuthErrorCode.InvalidGrant, "code_verifier does not match the challenge");
     }
-    const grant = this.options.store.takeCode(authorizationCode, client.client_id, Date.now());
+    const grant = this.options.store.takeCode(authorizationCode, clientId, Date.now());
     if (grant === undefined) throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired authorization code");
     if (redirectUri !== undefined && redirectUri !== grant.redirectUri) {
       throw new OAuthError(OAuthErrorCode.InvalidGrant, "redirect_uri does not match the authorization request");
@@ -194,19 +196,19 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
     if (resource !== undefined && this.#resolveResource(resource) !== grant.resource) {
       throw new OAuthError(OAuthErrorCode.InvalidTarget, "resource does not match the authorization request");
     }
-    this.options.store.markSignedIn(client.client_id);
+    this.options.store.markSignedIn(clientId);
     const { scopes, githubUserId } = grant;
-    return this.#issueTokens(client.client_id, randomUUID(), { scopes, resource: grant.resource, githubUserId });
+    return this.#issueTokens(clientId, randomUUID(), { scopes, resource: grant.resource, githubUserId });
   }
 
   exchangeRefreshToken(
-    client: OAuthClientInformationFull,
+    clientId: string,
     refreshToken: string,
     scopes: string[] | undefined,
     resource: URL | undefined,
   ): OAuthTokens {
     const stored = this.options.store.refreshToken(refreshToken, Date.now());
-    if (stored === undefined || stored.clientId !== client.client_id) {
+    if (stored === undefined || stored.clientId !== clientId) {
       throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired refresh token");
     }
     if (stored.used) {
@@ -221,7 +223,7 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
       throw new OAuthError(OAuthErrorCode.InvalidGrant, "Requested scopes exceed the original grant");
     }
     this.options.store.markRefreshTokenUsed(refreshToken);
-    return this.#issueTokens(client.client_id, stored.familyId, { ...stored.grant, scopes: scopes ?? stored.grant.scopes });
+    return this.#issueTokens(clientId, stored.familyId, { ...stored.grant, scopes: scopes ?? stored.grant.scopes });
   }
 
   verifyAccessToken(token: string): Promise<AuthInfo> {
@@ -239,12 +241,18 @@ export class GithubOAuthProvider implements OAuthTokenVerifier {
     });
   }
 
-  revokeToken(client: OAuthClientInformationFull, token: string): void {
-    this.options.store.deleteToken(token, client.client_id);
+  revokeToken(clientId: string, token: string): void {
+    this.options.store.deleteToken(token, clientId);
   }
 
   errorRedirect(target: RedirectTarget, error: OAuthError): URL {
     return this.#clientRedirect(target, { error: error.code, error_description: error.message });
+  }
+
+  #registeredClient(clientId: string): OAuthClientInformationFull {
+    const client = this.options.store.client(clientId);
+    if (client === undefined) throw new OAuthError(OAuthErrorCode.InvalidClient, "Invalid client_id");
+    return client;
   }
 
   #clientRedirect({ redirectUri, state }: RedirectTarget, params: Record<string, string>): URL {

@@ -1,11 +1,12 @@
 import { OAuthClientMetadataSchema } from "@modelcontextprotocol/core";
 import { mcpAuthMetadataRouter } from "@modelcontextprotocol/express";
-import { OAuthError, OAuthErrorCode, type OAuthClientInformationFull, type OAuthMetadata } from "@modelcontextprotocol/server";
+import { OAuthError, OAuthErrorCode, type OAuthMetadata } from "@modelcontextprotocol/server";
 import cors from "cors";
 import express, { type NextFunction, type Request, type RequestHandler, type Response, type Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import type { GithubOAuthProvider } from "./github-provider.js";
+import { parse } from "./parse.js";
 
 const MINUTE_MS = 60 * 1000;
 
@@ -47,12 +48,6 @@ const refreshTokenSchema = z.object({
 
 const revocationSchema = z.object({ token: z.string() });
 
-function parse<T>(schema: z.ZodType<T>, input: unknown, errorCode = OAuthErrorCode.InvalidRequest): T {
-  const result = schema.safeParse(input);
-  if (result.success) return result.data;
-  throw new OAuthError(errorCode, result.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; "));
-}
-
 function limitRequests(limit: number, windowMs: number): RequestHandler {
   const error = new OAuthError(OAuthErrorCode.TooManyRequests, "Too many requests, try again later");
   return rateLimit({ limit, windowMs, standardHeaders: true, legacyHeaders: false, message: error.toResponseObject() });
@@ -84,12 +79,13 @@ function authorizationServerMetadata(issuer: URL): OAuthMetadata {
     token_endpoint_auth_methods_supported: ["client_secret_post", "none"],
     revocation_endpoint_auth_methods_supported: ["client_secret_post"],
     authorization_response_iss_parameter_supported: true,
+    client_id_metadata_document_supported: true,
   };
 }
 
 async function handleAuthorize(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
   const target = parse(authorizationTargetSchema, req.query);
-  const client = provider.client(target.client_id);
+  const client = await provider.client(target.client_id);
   const redirectUri = provider.redirectUri(client, target.redirect_uri);
   try {
     const request = parse(authorizationSchema, req.query);
@@ -110,23 +106,24 @@ async function handleAuthorize(provider: GithubOAuthProvider, req: Request, res:
   }
 }
 
-function authenticatedClient(provider: GithubOAuthProvider, req: Request): OAuthClientInformationFull {
-  const credentials = parse(clientCredentialsSchema, req.body);
-  return provider.authenticateClient(credentials.client_id, credentials.client_secret);
+function authenticatedClientId(provider: GithubOAuthProvider, req: Request): string {
+  const { client_id, client_secret } = parse(clientCredentialsSchema, req.body);
+  provider.authenticateClient(client_id, client_secret);
+  return client_id;
 }
 
 async function handleToken(provider: GithubOAuthProvider, req: Request, res: Response): Promise<void> {
-  const client = authenticatedClient(provider, req);
+  const clientId = authenticatedClientId(provider, req);
   const { grant_type } = parse(grantTypeSchema, req.body);
   switch (grant_type) {
     case "authorization_code": {
       const { code, code_verifier, redirect_uri, resource } = parse(authorizationCodeSchema, req.body);
-      res.json(await provider.exchangeAuthorizationCode(client, code, code_verifier, redirect_uri, resource));
+      res.json(await provider.exchangeAuthorizationCode(clientId, code, code_verifier, redirect_uri, resource));
       return;
     }
     case "refresh_token": {
       const { refresh_token, scope, resource } = parse(refreshTokenSchema, req.body);
-      res.json(provider.exchangeRefreshToken(client, refresh_token, scope?.split(" "), resource));
+      res.json(provider.exchangeRefreshToken(clientId, refresh_token, scope?.split(" "), resource));
       return;
     }
     default:
@@ -159,8 +156,8 @@ export function oauthRoutes(provider: GithubOAuthProvider, resourceServerUrl: UR
     res.status(201).json(provider.registerClient(metadata));
   });
   router.post("/revoke", limitRequests(50, 15 * MINUTE_MS), form, (req, res) => {
-    const client = authenticatedClient(provider, req);
-    provider.revokeToken(client, parse(revocationSchema, req.body).token);
+    const clientId = authenticatedClientId(provider, req);
+    provider.revokeToken(clientId, parse(revocationSchema, req.body).token);
     res.json({});
   });
   router.use(handleOAuthError);

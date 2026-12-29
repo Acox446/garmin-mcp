@@ -1,7 +1,7 @@
-import type { Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import { Client, StreamableHTTPClientTransport, type VersionNegotiationOptions } from "@modelcontextprotocol/client";
 import pkceChallenge from "pkce-challenge";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { GithubOAuthProvider, type UpstreamIdentity } from "../src/auth/github-provider.js";
 import { OAuthStore } from "../src/auth/oauth-store.js";
@@ -28,33 +28,46 @@ const upstream = {
 
 const OWNER = { id: 12345678, login: "octocat" };
 
+const documents = {
+  requests: [] as string[],
+  answer: ((_req, res) => res.writeHead(404).end()) as RequestListener,
+};
+const documentHost = createServer((req, res) => {
+  documents.requests.push(req.url ?? "");
+  documents.answer(req, res);
+});
+
+async function listen(target: Server): Promise<string> {
+  await new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+  const address = target.address();
+  if (address === null || typeof address === "string") throw new Error("server did not bind");
+  return `http://127.0.0.1:${String(address.port)}`;
+}
+
 let server: Server;
 let base: string;
 let db: Db;
 
 beforeAll(async () => {
+  const documentBase = await listen(documentHost);
   db = openDatabase(":memory:");
   const provider = new GithubOAuthProvider({
     issuerUrl: new URL(new URL(PUBLIC_URL).origin),
     store: new OAuthStore(db),
     github: upstream,
+    fetchDocument: (url, init) => fetch(new URL(new URL(url).pathname, documentBase), init),
     allowedGithubUserId: OWNER.id,
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
   const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), new PlanStore(db), provider, "<!doctype html>");
-  await new Promise<void>((resolve) => {
-    server = app.listen(0, "127.0.0.1", () => {
-      resolve();
-    });
-  });
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("server did not bind");
-  base = `http://127.0.0.1:${String(address.port)}`;
+  server = createServer(app);
+  base = await listen(server);
 });
 
 afterAll(() => {
   server.close();
+  documentHost.close();
 });
 
 async function json(response: Response): Promise<Record<string, unknown>> {
@@ -339,6 +352,177 @@ describe("dynamic client registration", () => {
 async function publishedIssuer(): Promise<string> {
   return String((await json(await fetch(`${base}/.well-known/oauth-authorization-server`)))["issuer"]);
 }
+
+describe("client ID metadata documents", () => {
+  const CLAUDE = {
+    client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata",
+    client_name: "Claude",
+    redirect_uris: [CLAUDE_CALLBACK],
+    token_endpoint_auth_method: "none",
+  };
+  const CLAUDE_CODE = {
+    client_id: "https://claude.ai/oauth/claude-code-client-metadata",
+    client_name: "Claude Code",
+    redirect_uris: ["http://localhost/callback", "http://127.0.0.1/callback"],
+    token_endpoint_auth_method: "none",
+  };
+  const CLIENT = { client_id: CLAUDE.client_id };
+
+  beforeEach(() => {
+    documents.requests = [];
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function serve(body: string, headers: Record<string, string> = { "Content-Type": "application/json" }): void {
+    documents.answer = (_req, res) => res.writeHead(200, headers).end(body);
+  }
+
+  async function authorize(clientId: string, redirectUri = CLAUDE_CALLBACK): Promise<Response> {
+    const url = new URL(`${base}/authorize`);
+    url.search = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      code_challenge: (await pkceChallenge()).code_challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    return fetch(url, { redirect: "manual", headers: { "X-Forwarded-For": "203.0.113.50" } });
+  }
+
+  async function expectRefused(response: Response, error: string): Promise<void> {
+    expect(response.status).toBe(400);
+    expect((await json(response))["error"]).toBe(error);
+  }
+
+  it("are advertised next to public clients and dynamic registration, as Claude requires before using them", async () => {
+    const metadata = await json(await fetch(`${base}/.well-known/oauth-authorization-server`));
+    expect(metadata["client_id_metadata_document_supported"]).toBe(true);
+    expect(metadata["token_endpoint_auth_methods_supported"]).toContain("none");
+    expect(metadata["registration_endpoint"]).toBe("https://garmin.example.test/register");
+  });
+
+  it("let Claude sign in, use /mcp and refresh without registering", async () => {
+    serve(JSON.stringify(CLAUDE));
+    const issued = await signIn(CLIENT);
+    expect((await initialize(issued.access_token)).status).toBe(200);
+    const renewed = await tokens(await refresh(CLIENT, issued.refresh_token));
+    expect((await initialize(renewed.access_token)).status).toBe(200);
+  });
+
+  it("show on the consent page who is asking and where the details come from", async () => {
+    serve(JSON.stringify(CLAUDE));
+    const { html } = await openConsent(CLAUDE.client_id, (await pkceChallenge()).code_challenge);
+    expect(html).toContain("<strong>Claude</strong>");
+    expect(html).toContain(`<code>${CLAUDE.client_id}</code>`);
+    expect(html).not.toContain("on your own computer");
+  });
+
+  it("let Claude Code use its loopback redirect on any port, with a warning", async () => {
+    serve(JSON.stringify(CLAUDE_CODE));
+    const response = await authorize(CLAUDE_CODE.client_id, "http://localhost:3118/callback");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("on your own computer");
+  });
+
+  it("limit a client to the redirect URIs in its own document", async () => {
+    serve(JSON.stringify(CLAUDE_CODE));
+    await expectRefused(await authorize(CLAUDE_CODE.client_id, CLAUDE_CALLBACK), "invalid_request");
+  });
+
+  it("still work when they list a redirect URI this server does not allow, which stays refused", async () => {
+    const unknown = "https://attacker.example/callback";
+    serve(JSON.stringify({ ...CLAUDE, redirect_uris: [CLAUDE_CALLBACK, unknown] }));
+    expect((await authorize(CLAUDE.client_id)).status).toBe(200);
+    await expectRefused(await authorize(CLAUDE.client_id, unknown), "invalid_request");
+  });
+
+  it("are read again at each sign-in, so a change at Claude applies at once", async () => {
+    serve(JSON.stringify(CLAUDE));
+    expect((await authorize(CLAUDE.client_id)).status).toBe(200);
+    serve(JSON.stringify({ ...CLAUDE, redirect_uris: ["https://claude.com/api/mcp/auth_callback"] }));
+    await expectRefused(await authorize(CLAUDE.client_id), "invalid_request");
+  });
+
+  it("are not needed to finish a sign-in or refresh while their host is down", async () => {
+    serve(JSON.stringify(CLAUDE));
+    const { code_verifier, code_challenge } = await pkceChallenge();
+    const redirect = await authorizeAs(OWNER, CLAUDE.client_id, code_challenge);
+    documents.answer = (req) => req.socket.destroy();
+    documents.requests = [];
+
+    const issued = await tokens(
+      await token({ grant_type: "authorization_code", ...CLIENT, code: redirect.searchParams.get("code") ?? "", code_verifier }),
+    );
+    expect((await refresh(CLIENT, issued.refresh_token)).status).toBe(200);
+    expect(documents.requests).toEqual([]);
+
+    await expectRefused(await authorize(CLAUDE.client_id), "temporarily_unavailable");
+  });
+
+  it("do not let one client refresh another's tokens", async () => {
+    serve(JSON.stringify(CLAUDE));
+    const issued = await signIn(CLIENT);
+    await expectRefused(await refresh({ client_id: CLAUDE_CODE.client_id }, issued.refresh_token), "invalid_grant");
+    await expectRefused(await refresh({ client_id: await registeredClientId() }, issued.refresh_token), "invalid_grant");
+  });
+
+  it.each([
+    "https://attacker.example/client.json",
+    "https://claude.ai.attacker.example/client.json",
+    "https://attacker.example/https://claude.ai/client.json",
+    "http://claude.ai/client.json",
+    "https://claude.ai:8443/client.json",
+    "https://user:password@claude.ai/client.json",
+    "https://claude.ai@127.0.0.1/client.json",
+    "https://127.0.0.1/client.json",
+    "https://claude.ai/oauth/../client.json",
+    "https://claude.ai/oauth/%2e%2e/client.json",
+    "https://claude.ai/client.json?a=b",
+    "https://claude.ai/client.json#a",
+    "https://claude.ai/",
+  ])("are never requested from %s", async (clientId) => {
+    serve(JSON.stringify({ ...CLAUDE, client_id: clientId }));
+    await expectRefused(await authorize(clientId), "invalid_client");
+    await expectRefused(await refresh({ client_id: clientId }, "any"), "invalid_client");
+    expect(documents.requests).toEqual([]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["names another client_id", { client_id: CLAUDE_CODE.client_id }],
+    ["has no client_name", { client_name: undefined }],
+    ["has no redirect_uris", { redirect_uris: undefined }],
+    ["has an empty list of redirect_uris", { redirect_uris: [] }],
+    ["lists a redirect URI that is not a URL", { redirect_uris: [CLAUDE_CALLBACK, "callback"] }],
+    ["asks for client authentication", { token_endpoint_auth_method: "private_key_jwt" }],
+  ])("are refused when the document %s", async (_, change) => {
+    serve(JSON.stringify({ ...CLAUDE, ...change }));
+    await expectRefused(await authorize(CLAUDE.client_id), "invalid_client");
+  });
+
+  it.each<[string, RequestListener]>([
+    ["redirects elsewhere", (req, res) => {
+      if (req.url === "/moved") res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(CLAUDE));
+      else res.writeHead(302, { Location: "/moved" }).end();
+    }],
+    ["answers with an error status", (_req, res) => res.writeHead(500, { "Content-Type": "application/json" }).end(JSON.stringify(CLAUDE))],
+    ["does not say it is JSON", (_req, res) => res.writeHead(200, { "Content-Type": "text/html" }).end(JSON.stringify(CLAUDE))],
+    ["is not valid JSON", (_req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end("{")],
+    ["is larger than 5 KB", (_req, res) => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ ...CLAUDE, padding: "x".repeat(5 * 1024) }))],
+  ])("are not used when the response %s", async (_, answer) => {
+    documents.answer = answer;
+    await expectRefused(await authorize(CLAUDE.client_id), "temporarily_unavailable");
+    expect(documents.requests).toEqual(["/oauth/mcp-oauth-client-metadata"]);
+  });
+
+  it("do not keep a sign-in waiting when the response stalls halfway", async () => {
+    documents.answer = (_req, res) => res.writeHead(200, { "Content-Type": "application/json" }).write("{");
+    await expectRefused(await authorize(CLAUDE.client_id), "temporarily_unavailable");
+  });
+});
 
 describe("client secrets", () => {
   afterEach(() => {
