@@ -85,7 +85,7 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | Tool | Returns |
 | --- | --- |
 | `get_today()` | Last night's sleep and HRV, today's daily summary, the readiness verdict with its flags and sleep debt, training load, yesterday's and today's activities, the next race goal, and a warning from 30 days before the Garmin key expires |
-| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
+| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, Garmin's fitness age and what it is based on, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
 
 ### Data
 
@@ -171,6 +171,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
+| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, at most once a day and only when `get_athlete_context` is called |
 
 The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 

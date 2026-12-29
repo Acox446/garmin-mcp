@@ -63,6 +63,18 @@ export function activity(activityId: number, date: string, typeKey: string, fiel
   return { activityId, startTimeGMT: `${date} 07:00:00`, activityType: { typeKey }, ...fields };
 }
 
+export const FITNESS_AGE = {
+  chronologicalAge: 35,
+  fitnessAge: 29.46,
+  previousFitnessAge: 30.12,
+  achievableFitnessAge: 27,
+  components: {
+    vigorousDaysAvg: { value: 2.1, targetValue: 3, potentialAge: 28.2, priority: 1, stale: false },
+    rhr: { value: 50, stale: false },
+  },
+  lastUpdated: `${TODAY}T00:00:00.0`,
+};
+
 export function sleepNight(calendarDate: string) {
   const end = Date.parse(`${calendarDate}T06:10:00Z`);
   const score = (value: number, qualifierKey: string) => ({ value, qualifierKey });

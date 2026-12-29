@@ -5,6 +5,7 @@ import type {
   BodyBatteryEvent,
   DailySleep,
   DailySummary,
+  FitnessAge,
   HeartRateZones,
   HrvSummary,
   MaxMet,
@@ -375,6 +376,21 @@ export function vo2maxView(record: MaxMet) {
     running_or_generic: record.generic?.vo2MaxPreciseValue ?? record.generic?.vo2MaxValue ?? null,
     cycling: record.cycling?.vo2MaxPreciseValue ?? record.cycling?.vo2MaxValue ?? null,
   };
+}
+
+export function fitnessAgeView(answer: FitnessAge) {
+  return mapPresent(answer.fitnessAge, (age) => ({
+    fitness_age: round(age, 1),
+    chronological_age: answer.chronologicalAge ?? null,
+    previous: rounded(answer.previousFitnessAge, 1),
+    achievable: rounded(answer.achievableFitnessAge, 1),
+    based_on: Object.fromEntries(
+      Object.entries(answer.components ?? {}).map(([name, { value, targetValue, potentialAge, stale }]) => [
+        snakeCase(name),
+        { value: value ?? null, target: targetValue ?? null, potential_age: rounded(potentialAge, 1), out_of_date: stale ?? null },
+      ]),
+    ),
+  }));
 }
 
 export function hrZonesView(zones: HeartRateZones) {

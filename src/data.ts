@@ -9,7 +9,7 @@ import {
 } from "./dates.js";
 import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
-import type { ActivityDetail, DailySummary, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
+import type { ActivityDetail, DailySummary, FitnessAge, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
   REUSE_FETCH_MS,
   type DailyKind,
@@ -42,6 +42,7 @@ function clampToToday(range: DateRange): DateRange | null {
 
 export class GarminData {
   #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
+  #fitnessAge: { date: string; answer: Promise<FitnessAge> } | undefined;
   readonly #refreshes = new Map<FetchKind, Promise<void>>();
 
   constructor(
@@ -149,6 +150,18 @@ export class GarminData {
       });
     }
     return this.#zones.zones;
+  }
+
+  fitnessAgeToday(): Promise<FitnessAge> {
+    const date = localToday();
+    if (this.#fitnessAge?.date !== date) {
+      const answer = this.client.fitnessAge(date);
+      this.#fitnessAge = { date, answer };
+      answer.catch(() => {
+        if (this.#fitnessAge?.answer === answer) this.#fitnessAge = undefined;
+      });
+    }
+    return this.#fitnessAge.answer;
   }
 
   activityIdsToParse(range: DateRange): number[] {

@@ -173,6 +173,15 @@ export const maxMetSchema = z.looseObject({
 });
 export type MaxMet = z.infer<typeof maxMetSchema>;
 
+export const fitnessAgeSchema = z.looseObject({
+  chronologicalAge: num,
+  fitnessAge: num,
+  previousFitnessAge: num,
+  achievableFitnessAge: num,
+  components: z.record(z.string(), z.looseObject({ value: num, targetValue: num, potentialAge: num, stale: z.boolean().nullish() })).nullish(),
+});
+export type FitnessAge = z.infer<typeof fitnessAgeSchema>;
+
 export const heartRateZonesSchema = z.looseObject({
   sport: z.string().nullish(),
   trainingMethod: z.string().nullish(),

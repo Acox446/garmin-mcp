@@ -5,6 +5,7 @@ import { addDays, localToday, TIME_ZONE } from "./dates.js";
 import type {
   DailySleep,
   DailySummary,
+  FitnessAge,
   HeartRateZones,
   HrvSummary,
   MaxMet,
@@ -18,6 +19,7 @@ import { mapPresent, round } from "./units.js";
 import {
   activityListItem,
   dailySummaryBriefView,
+  fitnessAgeView,
   hrvDays,
   hrvFetchRange,
   hrZonesView,
@@ -119,6 +121,7 @@ type AthleteData = {
   zones: HeartRateZones[];
   restingHr: number | null;
   vo2max: MaxMet[];
+  fitnessAge: FitnessAge;
   running: RunningReport;
   activities: SummarizedActivity[];
   goals: RaceGoal[];
@@ -179,7 +182,7 @@ function latestVo2max(records: MaxMet[]) {
   };
 }
 
-function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, activities, goals }: AthleteData) {
+function athleteContextAnswer({ today, load, zones, restingHr, vo2max, fitnessAge, running, activities, goals }: AthleteData) {
   return {
     as_of: today,
     time_zone: TIME_ZONE,
@@ -189,6 +192,7 @@ function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, 
       resting_hr_30d_avg: mapPresent(restingHr, (average) => round(average, 1)),
     },
     vo2max: latestVo2max(vo2max),
+    fitness_age: fitnessAgeView(fitnessAge),
     training_load: trainingLoadContext(load),
     running: runningContext(running),
     sport_mix_28d: sportMix(activities),
@@ -199,14 +203,15 @@ function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, 
 
 async function fetchAthleteContext(data: GarminData, goals: GoalStore, today: string): Promise<AthleteData> {
   const load = await trainingLoadReport(data, today);
-  const [zones, restingHr, vo2max, running, activities] = await Promise.all([
+  const [zones, restingHr, vo2max, fitnessAge, running, activities] = await Promise.all([
     data.heartRateZones(),
     restingHrAverage(data, today),
     data.daily("vo2max", { start: addDays(today, -(VO2MAX_DAYS - 1)), end: today }),
+    data.fitnessAgeToday(),
     runningReport(data, goals, today),
     data.activities({ start: addDays(today, -(SPORT_MIX_DAYS - 1)), end: today }),
   ]);
-  return { today, load, zones, restingHr, vo2max, running, activities, goals: goals.all() };
+  return { today, load, zones, restingHr, vo2max, fitnessAge, running, activities, goals: goals.all() };
 }
 
 export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore): void {
@@ -226,7 +231,7 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
     {
       title: "Get athlete context",
       description:
-        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest running and cycling VO2 max, each with its date; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
+        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest running and cycling VO2 max, each with its date; Garmin's fitness age with the previous one, the achievable one when Garmin gives it, and what it is based on; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
       annotations: READ_ONLY,
     },
     async () => json(athleteContextAnswer(await fetchAthleteContext(data, goals, localToday()))),
