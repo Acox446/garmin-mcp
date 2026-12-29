@@ -205,7 +205,7 @@ describe("a plan against the laps run without a guided workout", () => {
   const intervalsOf = ({ steps }: Compared, step = 1) => steps[step]?.done.map(({ laps, result }) => [laps, result]);
 
   it("lines up each rep, a warm-up split by auto-lap and a skipped last recovery", async () => {
-    const compared = await comparePlan(TRACK.steps, [km(), km(), rep(180), jog, rep(172, 810), jog, rep(190), km(), km(400)]);
+    const compared = await comparePlan(TRACK.steps, [km(), km(), rep(180), jog, rep(172, 810), jog, rep(190), auto(), km(400)]);
     expect(compared).toMatchObject({ id: 1, status: "done", plan_note: "Flat course", laps_outside_steps: [] });
     expect(compared.steps.map((step) => step.done.map(({ laps, result }) => [laps, result]))).toEqual([
       [[[1, 2], null]],
@@ -225,7 +225,7 @@ describe("a plan against the laps run without a guided workout", () => {
     ["times", { duration: "10:00" }],
   ])("finds a tempo stretch between a warm-up and a cool-down given as %s", async (_, easy) => {
     const plan = [block({ type: "warmup", ...easy }), block({ type: "interval", distance_m: 4000, ...between("3:55", "4:05") }), block({ type: "cooldown", ...easy })];
-    const compared = await comparePlan(plan, [300, 300, 240, 240, 240, 240, 300, 300].map(auto));
+    const compared = await comparePlan(plan, [auto(300), km(300), auto(240), auto(240), auto(240), auto(240), auto(300), km(300)]);
     expect(intervalsOf(compared)).toEqual([[[3, 4, 5, 6], "on_target"]]);
   });
 
@@ -275,7 +275,7 @@ describe("a plan against the laps run without a guided workout", () => {
   it.each([
     ["a warm-up longer than planned", tempo, [...easy(3), ...at(240, 4), ...easy(2)], [[4, 5, 6, 7]]],
     ["a warm-up shorter than planned", tempo, [...easy(1), ...at(240, 4), ...easy(3)], [[2, 3, 4, 5]]],
-    ["a tempo stretch cut short", tempo, [...easy(2), ...at(240, 3), ...easy(2)], [[3, 4, 5]]],
+    ["a tempo stretch cut short", tempo, [...easy(2), ...at(240, 2), km(240), ...easy(2)], [[3, 4, 5]]],
     ["recoveries as long as an auto-lap, the last one skipped", longReps, [...easy(3), ...at(240, 3), ...easy(1), ...at(240, 3), ...easy(1), ...at(240, 3), ...easy(2)], [[4, 5, 6], [8, 9, 10], [12, 13, 14]]],
     ["no warm-up", kilometres, [...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), ...easy(2)], [[1], [3], [5], [7]]],
     ["a last rep that was never run", kilometres, [...easy(2), ...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), jog, ...easy(2)], [[3], [5], [7]]],
@@ -291,6 +291,32 @@ describe("a plan against the laps run without a guided workout", () => {
     const slowJog = rep(180, 324);
     const compared = await comparePlan(plan, [...at(322, 2), ...[1, 2, 3, 4, 5].flatMap(() => [rep(222), slowJog]), ...at(335, 1)]);
     expect(intervalsOf(compared)?.map(([laps]) => laps)).toEqual([[3], [5], [7], [9], [11]]);
+  });
+
+  const twoSets = [{ repeat: 3, steps: [{ type: "interval", distance_m: 1000 }, { type: "recovery", duration: "2:00" }] }, { repeat: 3, steps: [{ type: "interval", distance_m: 1000 }, { type: "recovery", duration: "2:00" }] }];
+  const progression = [block({ type: "warmup", distance_m: 3000 }), ...[1, 2, 3].map(() => block({ type: "interval", distance_m: 3000 })), block({ type: "cooldown", distance_m: 1000 })];
+  const twoKilometres = warmUpAndCoolDown(2000, 4, [{ type: "interval", distance_m: 2000 }, { type: "recovery", duration: "3:00" }], 2000);
+  const restless = (count: number, lap: LapSpec) => Array.from({ length: count }, () => [lap, jog]).flat();
+
+  it.each([
+    ["half of the long reps were done, each split by auto-lap", twoKilometres, [...easy(2), ...at(240, 1), km(240), jog, ...at(240, 1), km(240), jog, ...easy(3)]],
+    ["the warm-up could pass for a rep", twoKilometres, [rep(643, 2000), ...restless(2, rep(474, 1973)), rep(641, 2000)]],
+    ["the lap button was never pressed", kilometres, [334, 334, 237, 277, 267, 274, 244, 272].map((seconds) => auto(seconds))],
+    ["one press was missed and a rep ran into its recovery", kilometres, [...easy(2), km(240), jog, rep(390, 1200), km(240), jog, km(240), jog, ...easy(1)]],
+    ["a rep is missing from one of two like sets", twoSets, restless(5, km(240))],
+    ["the stretches get faster one by one", progression, [...easy(3), ...at(285, 3), ...at(260, 3), ...at(235, 3), ...easy(1)]],
+    ["the laps have no distance", warmUpAndCoolDown(2000, 5, [{ type: "interval", duration: "4:00" }, { type: "recovery", duration: "3:00" }], 1000), [600, 240, 160, 240, 160, 240, 160, 240, 210, 600].map((seconds) => rep(seconds, 0))],
+  ])("does not guess when %s", async (_, plan, laps) => {
+    expect((await comparePlan(plan, laps)).note).toMatch(/do not line up/);
+  });
+
+  it("goes by power on a ride, where descents are faster than the work, and compares nothing without it", async () => {
+    const plan = warmUpAndCoolDown(6500, 4, [{ type: "interval", duration: "5:00" }, { type: "recovery", duration: "3:00" }], 4300);
+    const ride = (climb: LapSpec, descent: LapSpec): LapSpec[] => [{ ...rep(900, 6500), power: 140 }, ...[1, 2, 3, 4].flatMap(() => [climb, descent]), { ...rep(600, 4300), power: 130 }];
+    const withPower = await comparePlan(plan, ride({ ...rep(300, 1300), power: 250 }, { ...rep(180, 1900), power: 60 }), "cycling");
+    expect(intervalsOf(withPower)?.map(([laps]) => laps)).toEqual([[2], [4], [6], [8]]);
+    const withoutPower = ride(rep(300, 1300), rep(180, 1900)).map(({ seconds, meters }) => rep(seconds, meters));
+    expect((await comparePlan(plan, withoutPower, "cycling")).note).toMatch(/do not line up/);
   });
 
   it.each([
