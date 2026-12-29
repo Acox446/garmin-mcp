@@ -117,6 +117,7 @@ export async function fetchToday(data: GarminData, goals: GoalStore, planStore: 
 }
 
 const VO2MAX_DAYS = 90;
+const FITNESS_AGE_FAILED = "Garmin did not give the fitness age just now; everything else is complete. Ask again later.";
 const SPORT_MIX_DAYS = 28;
 
 type AthleteData = {
@@ -125,7 +126,7 @@ type AthleteData = {
   zones: HeartRateZones[];
   restingHr: number | null;
   vo2max: MaxMet[];
-  fitnessAge: FitnessAge;
+  fitnessAge: FitnessAge | null;
   running: RunningReport;
   activities: SummarizedActivity[];
   goals: RaceGoal[];
@@ -196,12 +197,12 @@ function athleteContextAnswer({ today, load, zones, restingHr, vo2max, fitnessAg
       resting_hr_30d_avg: mapPresent(restingHr, (average) => round(average, 1)),
     },
     vo2max: latestVo2max(vo2max),
-    fitness_age: fitnessAgeView(fitnessAge),
+    fitness_age: mapPresent(fitnessAge, fitnessAgeView),
     training_load: trainingLoadContext(load),
     running: runningContext(running),
     sport_mix_28d: sportMix(activities),
     race_goals: upcomingRaceGoals(goals, today),
-    notes: uniqueNotes(load.notes, running.notes),
+    notes: uniqueNotes(fitnessAge === null ? [FITNESS_AGE_FAILED] : [], load.notes, running.notes),
   };
 }
 
@@ -211,7 +212,7 @@ async function fetchAthleteContext(data: GarminData, goals: GoalStore, today: st
     data.heartRateZones(),
     restingHrAverage(data, today),
     data.daily("vo2max", { start: addDays(today, -(VO2MAX_DAYS - 1)), end: today }),
-    data.fitnessAgeToday(),
+    data.fitnessAgeToday().catch(() => null),
     runningReport(data, goals, today),
     data.activities({ start: addDays(today, -(SPORT_MIX_DAYS - 1)), end: today }),
   ]);

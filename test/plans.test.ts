@@ -16,18 +16,20 @@ afterEach(() => {
 
 type Listed = ReturnType<typeof activity>;
 
-function stubActivities(activities: Listed[], laps: LapSpec[] = []): { requests: string[] } {
+function stubActivities(activities: Listed[], laps: LapSpec[] = [], sport: "running" | "cycling" = "running"): { requests: string[] } {
   const requests: string[] = [];
   stubGarmin((url) => {
     requests.push(url.pathname);
-    if (url.pathname.startsWith("/download-service")) return new Response(zipSync({ "run.fit": workoutFile([], laps) }));
+    if (url.pathname.startsWith("/download-service")) return new Response(zipSync({ "run.fit": workoutFile([], laps, sport) }));
     if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
     if (url.pathname.startsWith("/hrv-service")) return Response.json({ hrvSummaries: [] });
     if (url.pathname.startsWith("/activity-service")) {
       const listed = activities.find(({ activityId }) => url.pathname.endsWith(`/${String(activityId)}`));
       return Response.json({ ...listed, activityTypeDTO: listed?.activityType, summaryDTO: { startTimeGMT: listed?.startTimeGMT } });
     }
-    return Response.json(url.pathname.startsWith("/activitylist-service") ? activities : []);
+    if (!url.pathname.startsWith("/activitylist-service")) return Response.json([]);
+    const [start = "", end = ""] = [url.searchParams.get("startDate"), url.searchParams.get("endDate")].map(String);
+    return Response.json(activities.filter(({ startTimeGMT }) => startTimeGMT.slice(0, 10) >= start && startTimeGMT.slice(0, 10) <= end));
   });
   return { requests };
 }
@@ -78,6 +80,8 @@ describe("planned workouts", () => {
     const saved = { id: 1, date: "2026-12-10", sport: "running", title: TRACK.title, note: "Flat course", steps };
     expect(await plan(client, "2026-12-10", TRACK)).toEqual(saved);
     await plan(client, "2026-12-14");
+    await plan(client, "2026-12-15");
+    expect(await callJsonOn(client, "set_planned_workout", { id: 3, sport: "cycling", title: "Spin" })).toMatchObject({ date: "2026-12-15", sport: "cycling", title: "Spin" });
     expect(await callJsonOn(client, "set_planned_workout", { id: 1, date: "2026-12-12", note: "" })).toEqual({ ...saved, date: "2026-12-12", note: null });
     expect(await callJsonOn(client, "list_planned_workouts")).toMatchObject({
       workouts: [{ id: 1, date: "2026-12-12", note: null, steps, status: "planned", activity_id: null, activity_date: null }],
@@ -144,6 +148,27 @@ describe("planned workouts", () => {
     expect(await statuses(client, { start_date: WEDNESDAY, end_date: WEDNESDAY })).toEqual([[1, "done", 3], [2, "done", 2]]);
   });
 
+  it("take the nearest free activity of the week as the moved one, but not while their own day lasts", async () => {
+    const [monday, wednesday, saturday, sunday] = ["2026-11-30", WEDNESDAY, "2026-12-05", "2026-12-06"] as const;
+    const on = async (client: Client, date: string) => statuses(client, { start_date: date, end_date: date });
+    vi.setSystemTime(new Date(`${sunday}T10:00:00Z`));
+    stubActivities([activity(1, monday, "running"), activity(2, "2026-12-03", "running"), activity(3, wednesday, "motorcycling")]);
+    const client = await connect();
+    await plan(client, saturday);
+    await plan(client, sunday);
+    await plan(client, wednesday, { sport: "cycling" });
+    expect(await on(client, saturday)).toEqual([[1, "moved", 2]]);
+    expect(await on(client, sunday)).toEqual([[2, "planned", null]]);
+    expect(await on(client, wednesday)).toEqual([[3, "skipped", null]]);
+    vi.setSystemTime(new Date("2026-12-07T10:00:00Z"));
+    expect(await on(client, sunday)).toEqual([[2, "moved", 1]]);
+  });
+
+  it("are listed for the 7 days up to an end date that has passed", async () => {
+    stubActivities([]);
+    expect(await callJsonOn(await connect(), "list_planned_workouts", { end_date: "2026-12-05" })).toMatchObject({ range: { start: "2026-11-29", end: "2026-12-05" } });
+  });
+
   it("show in get_today with whether they are done", async () => {
     vi.stubEnv("GARMIN_MCP_DATA_DIR", "/nonexistent");
     stubActivities([activity(8, TODAY, "running")]);
@@ -161,16 +186,21 @@ describe("planned workouts", () => {
 describe("a plan against the laps run without a guided workout", () => {
   type Compared = { note?: string; steps: { reps_done: number; done: { laps: number[]; result: string | null }[] }[]; laps_outside_steps: number[] };
 
-  async function comparePlan(steps: unknown, laps: LapSpec[]): Promise<Compared> {
-    stubActivities([activity(5, WEDNESDAY, "running")], laps);
+  async function comparePlan(steps: unknown, laps: LapSpec[], sport: "running" | "cycling" = "running"): Promise<Compared> {
+    stubActivities([activity(5, WEDNESDAY, sport)], laps, sport);
     const client = await connect();
-    await plan(client, WEDNESDAY, { ...TRACK, steps });
+    await plan(client, WEDNESDAY, { ...TRACK, sport, steps });
     return (await callJsonOn(client, "get_activity", { id: 5 }))["plan"] as Compared;
   }
 
   const km = (seconds = 330): LapSpec => ({ seconds, meters: 1000 });
   const rep = (seconds: number, meters = 800): LapSpec => ({ seconds, meters });
   const jog: LapSpec = { seconds: 100, meters: 200 };
+  const auto = (seconds = 330): LapSpec => ({ ...km(seconds), trigger: "distance" });
+  const pressed = (lap: LapSpec): LapSpec => ({ ...lap, trigger: "manual" });
+  const between = (from: string, to: string) => ({ target: { metric: "pace", from, to } });
+  const block = (...steps: Record<string, unknown>[]) => ({ steps });
+  const intervalsOf = ({ steps }: Compared, step = 1) => steps[step]?.done.map(({ laps, result }) => [laps, result]);
 
   it("lines up each rep, a warm-up split by auto-lap and a skipped last recovery", async () => {
     const compared = await comparePlan(TRACK.steps, [km(), km(), rep(180), jog, rep(172, 810), jog, rep(190), km(), km(400)]);
@@ -186,6 +216,94 @@ describe("a plan against the laps run without a guided workout", () => {
   it("keeps back-to-back reps apart and leaves out reps not reached", async () => {
     const compared = await comparePlan([{ repeat: 4, steps: [{ type: "interval", distance_m: 1000 }] }], [km(), rep(320, 950), km()]);
     expect(compared.steps).toMatchObject([{ reps_planned: 4, reps_done: 3, done: [{ laps: [1] }, { laps: [2] }, { laps: [3] }] }]);
+  });
+
+  it.each([
+    ["distances", { distance_m: 2000 }],
+    ["times", { duration: "10:00" }],
+  ])("finds a tempo stretch between a warm-up and a cool-down given as %s", async (_, easy) => {
+    const plan = [block({ type: "warmup", ...easy }), block({ type: "interval", distance_m: 4000, ...between("3:55", "4:05") }), block({ type: "cooldown", ...easy })];
+    const compared = await comparePlan(plan, [300, 300, 240, 240, 240, 240, 300, 300].map(auto));
+    expect(intervalsOf(compared)).toEqual([[[3, 4, 5, 6], "on_target"]]);
+  });
+
+  it("does not let the warm-up take the first of back-to-back reps", async () => {
+    const plan = [block({ type: "warmup", distance_m: 2000 }), { repeat: 3, steps: [{ type: "interval", distance_m: 1000, ...between("3:40", "3:50") }] }, block({ type: "cooldown", distance_m: 2000 })];
+    const compared = await comparePlan(plan, [330, 330, 225, 225, 225, 330, 330].map(auto));
+    expect(intervalsOf(compared)).toEqual([[[3], "on_target"], [[4], "on_target"], [[5], "on_target"]]);
+  });
+
+  const OPEN = [
+    block({ type: "warmup" }),
+    { repeat: 3, steps: [{ type: "interval", distance_m: 1000, ...between("3:40", "3:50") }, { type: "recovery" }] },
+    block({ type: "cooldown" }),
+  ];
+
+  it("ends steps without a length where the lap button was pressed", async () => {
+    const compared = await comparePlan(OPEN, [auto(), auto(), pressed(km()), auto(225), pressed(jog), auto(225), pressed(jog), auto(225), pressed(jog), auto(), auto()]);
+    expect(intervalsOf(compared)).toEqual([[[4], "on_target"], [[6], "on_target"], [[8], "on_target"]]);
+    expect(compared.laps_outside_steps).toEqual([]);
+  });
+
+  it("does not choose when the laps fit the plan in several ways", async () => {
+    expect((await comparePlan(OPEN, Array.from({ length: 10 }, () => pressed(km())))).note).toMatch(/more than one way/);
+  });
+
+  it("is not put off by a scrap of a lap next to a rep", async () => {
+    const compared = await comparePlan(TRACK.steps, [km(), km(), { seconds: 2, meters: 5 }, rep(180), jog, rep(180), { seconds: 1, meters: 4 }, jog, rep(180), km()]);
+    expect(compared.steps[1]).toMatchObject({ reps_done: 3, reps_on_target: 3 });
+  });
+
+  it.each([
+    ["reps were 20% longer", { seconds: 216, meters: 960 }, jog],
+    ["recoveries were 70% longer", { seconds: 180, meters: 800 }, { seconds: 204, meters: 400 }],
+  ])("compares nothing when %s than planned", async (_, longRep, rest) => {
+    expect((await comparePlan(TRACK.steps, [km(), km(), longRep, rest, longRep, rest, longRep, km()])).note).toMatch(/do not line up/);
+  });
+
+  it("accepts a last rep cut short before the cool-down", async () => {
+    const compared = await comparePlan(TRACK.steps, [km(), km(), rep(180), jog, rep(180), jog, rep(120, 500), km(), km()]);
+    expect(intervalsOf(compared)).toEqual([[[3], "on_target"], [[5], "on_target"], [[7], "slower"]]);
+  });
+
+  it("keeps a last rep whole when auto-lap split it and the recovery after it was skipped", async () => {
+    const plan = [block({ type: "warmup" }), { repeat: 3, steps: [{ type: "interval", duration: "6:00" }, { type: "recovery", duration: "2:00" }] }, block({ type: "cooldown" })];
+    const long = [auto(260), { seconds: 100, meters: 380 }];
+    const compared = await comparePlan(plan, [pressed(km()), ...long, { ...jog, seconds: 120 }, ...long, { ...jog, seconds: 120 }, ...long, km()]);
+    expect(intervalsOf(compared)?.map(([laps]) => laps)).toEqual([[2, 3], [5, 6], [8, 9]]);
+  });
+
+  it("does not take half of the planned reps for the workout", async () => {
+    expect((await comparePlan(TRACK.steps.with(1, { ...TRACK.steps[1], repeat: 4 } as never), [km(), km(), rep(180), jog, rep(180)])).note).toMatch(/do not line up/);
+  });
+
+  it("does not count a rep that was barely started", async () => {
+    const compared = await comparePlan([{ repeat: 3, steps: [{ type: "interval", distance_m: 1000 }] }], [km(), km(), { seconds: 15, meters: 50 }]);
+    expect(compared).toMatchObject({ steps: [{ reps_done: 2 }], laps_outside_steps: [3] });
+  });
+
+  it("compares nothing when one planned step is far shorter than the run", async () => {
+    const compared = await comparePlan([block({ type: "interval", distance_m: 5000, ...between("3:55", "4:05") })], Array.from({ length: 10 }, () => km()));
+    expect(compared.note).toMatch(/do not line up/);
+  });
+
+  it.each([
+    ["running", { metric: "speed", from: "14", to: "16" }],
+    ["cycling", { metric: "pace", from: "3:50", to: "4:10" }],
+  ] as const)("judges a target for %s given as %j", async (sport, target) => {
+    const compared = await comparePlan([block({ type: "interval", distance_m: 2000, target })], [km(240), km(240)], sport);
+    expect(compared.steps[0]?.done[0]?.result).toBe("on_target");
+    const single = await comparePlan([block({ type: "interval", distance_m: 1000, target })], [km(240)], sport);
+    expect(single.steps[0]?.done[0]?.result).toBe("on_target");
+  });
+
+  it("says so when the file cannot be read", async () => {
+    stubActivities([activity(5, WEDNESDAY, "running")]);
+    const client = await connect();
+    await plan(client, WEDNESDAY, TRACK);
+    const garmin = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: URL, init: RequestInit) => (new URL(url).pathname.startsWith("/download-service") ? Promise.resolve(new Response("no file")) : garmin(url, init)));
+    expect((await callJsonOn(client, "get_activity", { id: 5 }))["plan"]).toMatchObject({ note: expect.stringMatching(/could not be read/) as unknown });
   });
 
   it("takes the whole run as the one step of a steady run", async () => {

@@ -32,7 +32,7 @@ Ask Claude things like:
   - **A VDOT (Daniels-Gilbert)** from a run marked as a race, or else the higher of a heart-rate estimate from steady runs and your best continuous effort of 5 km or more.
   - **Race predictions** with Riegel alongside, **Daniels-style training paces**, and an **efficiency and aerobic-decoupling trend**.
 - **Race goals:** save a race's date, distance and target time; running performance then reports the predicted time, the gap to the target and the VDOT the target needs.
-- **Planned workouts:** save what you mean to do on a day, with its steps if it has them. Once done, each step is compared with the laps you ran, and the weekly report counts what was done, moved to another day of that week or skipped. An activity counts for a plan by its sport and day alone, so an extra run can stand in for a skipped one. Plans never reach the watch or Garmin Connect.
+- **Planned workouts:** save what you mean to do on a day, with its steps if it has them. Once done, each step is compared with the laps you ran (when these fit the plan in more than one way, it says so instead), and the weekly report counts what was done, moved to another day of that week or skipped. An activity counts for a plan by its sport and day alone, so an extra run can stand in for a skipped one. Plans never reach the watch or Garmin Connect.
 
 **One call for the usual questions.** `get_today` answers "how am I today?" with last night's sleep and HRV, the readiness verdict, training load, recent activities and the workout planned for today. `get_athlete_context` gives Claude your zones, fitness, paces and race goals at the start of a training conversation. Answers carry the main numbers by default and every field on request.
 
@@ -78,7 +78,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. The server also sends Claude short instructions on which tool to start with and when to prefer the comparison tools.
 
-Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
+Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days, and `list_planned_workouts` to today and the 6 days after it. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
 
 `get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness`, `get_patterns` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the four analysis tools, a `method` text that states every formula.
 
@@ -176,7 +176,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
-| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, at most once a day and only when `get_athlete_context` is called |
+| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` is called: one answer is kept for the day, until the server restarts |
 
 The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 

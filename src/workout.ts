@@ -56,7 +56,7 @@ function timeWeightedAverage(laps: Lap[], field: "avg_hr" | "avg_power_w"): numb
 
 function averagePace(laps: Lap[], speed: number | null): number | null {
   const [only, ...others] = laps;
-  return only !== undefined && others.length === 0 ? only.avg_pace_s_per_km : paceSecondsPerKm(speed);
+  return only !== undefined && others.length === 0 && only.avg_pace_s_per_km !== null ? only.avg_pace_s_per_km : paceSecondsPerKm(speed);
 }
 
 function measure(laps: Lap[]) {
@@ -67,8 +67,9 @@ function measure(laps: Lap[]) {
   return {
     seconds,
     meters,
-    s_per_km: onFoot ? averagePace(laps, speed) : null,
-    km_h: onFoot || !speed ? null : round(speed * 3.6, 1),
+    onFoot,
+    s_per_km: averagePace(laps, speed),
+    km_h: speed ? round(speed * 3.6, 1) : null,
     bpm: timeWeightedAverage(laps, "avg_hr"),
     w: timeWeightedAverage(laps, "avg_power_w"),
   };
@@ -90,8 +91,8 @@ function effortView({ laps }: Effort, target: StepTarget | null) {
     laps: laps.map((lap) => lap.index),
     duration: formatDuration(measured.seconds),
     distance_m: round(measured.meters),
-    avg_pace: formatPace(measured.s_per_km),
-    avg_speed_kmh: measured.km_h,
+    avg_pace: measured.onFoot ? formatPace(measured.s_per_km) : null,
+    avg_speed_kmh: measured.onFoot ? null : measured.km_h,
     avg_hr: measured.bpm,
     avg_power_w: measured.w,
     result: resultAgainst(target, measured),

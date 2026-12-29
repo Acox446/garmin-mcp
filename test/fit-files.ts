@@ -40,7 +40,7 @@ export function steadyRun(minutes: number, firstHalfHr: number, secondHalfHr: nu
   });
 }
 
-export type LapSpec = { step?: number; seconds: number; meters: number; heartRate?: number; power?: number };
+export type LapSpec = { step?: number; seconds: number; meters: number; heartRate?: number; power?: number; trigger?: NonNullable<LapMesg["lapTrigger"]> };
 
 export function workoutFile(steps: WorkoutStepMesg[], laps: LapSpec[], sport: NonNullable<LapMesg["sport"]> = "running"): Uint8Array {
   const timestamp = new Date("2026-12-06T11:33:10Z");
@@ -58,8 +58,9 @@ export function workoutFile(steps: WorkoutStepMesg[], laps: LapSpec[], sport: No
     const indexedStep: WorkoutStepMesg = { ...step, messageIndex };
     encoder.onMesg(Profile.MesgNum["WORKOUT_STEP"] ?? 0, indexedStep);
   });
-  for (const { step, seconds, meters, heartRate, power } of laps) {
+  for (const { step, seconds, meters, heartRate, power, trigger } of laps) {
     const lap: LapMesg = { sport, timestamp, totalTimerTime: seconds, totalDistance: meters, enhancedAvgSpeed: meters / seconds };
+    if (trigger !== undefined) lap.lapTrigger = trigger;
     if (step !== undefined) lap.wktStepIndex = step;
     if (heartRate !== undefined) lap.avgHeartRate = heartRate;
     if (power !== undefined) lap.avgPower = power;

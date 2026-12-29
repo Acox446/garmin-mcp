@@ -29,7 +29,7 @@ const stepInput = z
     type: z.enum(["warmup", "interval", "recovery", "rest", "cooldown"]),
     duration: z
       .string()
-      .refine((value) => (parseDuration(value) ?? 0) > 0, "duration must look like mm:ss or h:mm:ss")
+      .refine((value) => (parseDuration(value) ?? 0) > 0, "duration must look like mm:ss, or h:mm:ss from an hour up")
       .optional(),
     distance_m: z.number().positive().max(1_000_000).optional(),
     target: targetInput.optional(),
@@ -56,7 +56,7 @@ const plannedWorkoutInput = z.object({
   steps: stepsInput
     .optional()
     .describe(
-      'Optional steps in order, in blocks done `repeat` times. A step has a duration (mm:ss) or distance_m, or neither to run until the lap button. A target is a range: pace per km as {"metric":"pace","from":"3:40","to":"3:50"}, heart_rate in bpm, power in W, speed in km/h. An empty list removes the steps',
+      'Optional steps in order, in blocks done `repeat` times. A step has a duration (mm:ss, or h:mm:ss from an hour up) or distance_m, or neither to run until the lap button. A target is a range: pace per km as {"metric":"pace","from":"3:40","to":"3:50"}, heart_rate in bpm, power in W, speed in km/h. An empty list removes the steps',
     ),
 });
 
@@ -90,12 +90,13 @@ function missingPlan(id: number): Error {
 const LISTED_DAYS = 7;
 
 const listInput = z.object({
-  start_date: isoDate.optional().describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to today`),
+  start_date: isoDate.optional().describe(`First day, inclusive, YYYY-MM-DD in ${TIME_ZONE}; defaults to today, or to 6 days before an end_date that has passed`),
   end_date: isoDate.optional().describe("Last day, inclusive, YYYY-MM-DD; defaults to 6 days after start_date"),
 });
 
 function plannedRange({ start_date, end_date }: z.infer<typeof listInput>): DateRange {
-  const start = start_date ?? localToday();
+  const today = localToday();
+  const start = start_date ?? (end_date !== undefined && end_date < today ? addDays(end_date, 1 - LISTED_DAYS) : today);
   return toRange({ start_date: start, end_date: end_date ?? addDays(start, LISTED_DAYS - 1) });
 }
 

@@ -12,7 +12,7 @@ export type PlanSport = (typeof PLAN_SPORTS)[number];
 
 const SPORT_TYPES: [PlanSport, RegExp][] = [
   ["running", /run/],
-  ["cycling", /cycl|bik|ride|bmx/],
+  ["cycling", /^(?!motor).*(cycl|bik|ride|bmx)/],
   ["swimming", /swim/],
   ["walking", /walk/],
   ["hiking", /hik/],
@@ -175,7 +175,7 @@ async function comparisonWithPlan(data: GarminData, activityId: number, blocks: 
   const file = await readableFile(data, activityId);
   if (file === UNREADABLE) return { note: "The activity file could not be read, so the planned steps cannot be compared." };
   const efforts = alignToPlan(blocks, file.laps);
-  if (efforts === null) return { note: "The laps of this activity do not line up with the planned steps, so they cannot be compared." };
+  if (efforts === null) return { note: "The laps of this activity do not line up with the planned steps, or do so in more than one way, so they cannot be compared." };
   return workoutComparison(planSteps(blocks), file.laps, efforts);
 }
 

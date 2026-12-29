@@ -536,6 +536,22 @@ describe("get_athlete_context", () => {
     expect((await callJsonOn(client, "get_athlete_context"))["fitness_age"]).toBeNull();
   });
 
+  it.each([
+    ["an error", () => new Response("", { status: 404 })],
+    ["nothing", () => new Response("")],
+  ])("still answers, with a note, when Garmin gives %s for the fitness age", async (_, answer) => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/fitnessage-service")) return answer();
+      return Response.json(url.pathname.startsWith("/usersummary-service") ? { data: [] } : []);
+    });
+    expect(await callJsonOn(await connect(), "get_athlete_context")).toMatchObject({
+      fitness_age: null,
+      race_goals: [],
+      notes: expect.arrayContaining([expect.stringMatching(/did not give the fitness age/)]) as unknown,
+    });
+  });
+
   it("reuses what get_today just fetched", async () => {
     freezeMadridEvening();
     const requests = stubAccount(historyThrough(TODAY), ACTIVITIES);
