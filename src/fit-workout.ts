@@ -1,10 +1,11 @@
 import type { FitMessages, WorkoutStepMesg } from "@garmin/fitsdk";
-import { round } from "./units.js";
+import { mapPresent, round } from "./units.js";
 import type { StepLength, StepTarget, Workout } from "./workout.js";
 
 const REPEAT_PREFIX = "repeatUntil";
+const FIT_SPEED_SCALE = 1000;
 
-type Reference = { max: number | undefined; zoneTops: (number | null)[]; percentLimit: number };
+type Reference = { full: number | undefined; highest: number | undefined; zoneTops: (number | null)[]; percentLimit: number };
 type References = { paced: boolean; bpm: Reference; w: Reference };
 
 export type FollowedWorkout = { workout: Workout; stepNumbers: Map<unknown, number> };
@@ -14,8 +15,8 @@ function references(messages: FitMessages, paced: boolean): References {
   const zones = messages.timeInZoneMesgs?.find((mesg) => mesg.referenceMesg === "session");
   return {
     paced,
-    bpm: { max: targets?.maxHeartRate, zoneTops: zones?.hrZoneHighBoundary ?? [], percentLimit: 100 },
-    w: { max: targets?.functionalThresholdPower, zoneTops: zones?.powerZoneHighBoundary ?? [], percentLimit: 1000 },
+    bpm: { full: targets?.maxHeartRate, highest: targets?.maxHeartRate, zoneTops: zones?.hrZoneHighBoundary ?? [], percentLimit: 100 },
+    w: { full: targets?.functionalThresholdPower, highest: undefined, zoneTops: zones?.powerZoneHighBoundary ?? [], percentLimit: 1000 },
   };
 }
 
@@ -29,24 +30,39 @@ function stepLength(step: WorkoutStepMesg): StepLength {
   return { unit: "other", name: step.durationType === "open" ? "until lap button" : snakeCase(String(step.durationType)) };
 }
 
-function speedTarget({ customTargetSpeedLow: slow, customTargetSpeedHigh: fast }: WorkoutStepMesg, paced: boolean): StepTarget {
-  if (!slow || !fast) return { unit: "other", name: "speed_zone" };
+type CustomRange = { low: number; high: number };
+
+function customRange({ customTargetValueLow: low, customTargetValueHigh: high }: WorkoutStepMesg): CustomRange | null {
+  return low && high ? { low, high } : null;
+}
+
+function speedRange({ low, high }: CustomRange, paced: boolean): StepTarget {
+  const [slow, fast] = [low / FIT_SPEED_SCALE, high / FIT_SPEED_SCALE];
   if (paced) return { unit: "s_per_km", low: round(1000 / fast), high: round(1000 / slow) };
   return { unit: "km_h", low: round(slow * 3.6, 1), high: round(fast * 3.6, 1) };
 }
 
-function absolute(value: unknown, { max, percentLimit }: Reference): number | null {
-  if (typeof value !== "number" || value === 0) return null;
-  if (value > percentLimit) return value - percentLimit;
-  return max === undefined ? null : round((value / 100) * max);
+function zoneRange(zone: number, { zoneTops, highest }: Reference): CustomRange | null {
+  const low = zoneTops[zone - 1];
+  const high = zoneTops[zone] ?? highest;
+  return low && high ? { low, high } : null;
 }
 
-function rangeTarget(unit: "bpm" | "w", zone: number | undefined, custom: [unknown, unknown], reference: Reference): StepTarget {
-  const [low, high] = zone
-    ? [reference.zoneTops[zone - 1] ?? null, reference.zoneTops[zone] ?? reference.max ?? null]
-    : [absolute(custom[0], reference), absolute(custom[1], reference)];
-  if (low === null || high === null) return { unit: "other", name: unit === "bpm" ? "heart_rate" : "power" };
-  return { unit, low, high };
+function absoluteRange({ low, high }: CustomRange, { full, percentLimit }: Reference): CustomRange | null {
+  if (low > percentLimit) return { low: low - percentLimit, high: high - percentLimit };
+  return full === undefined ? null : { low: round((low / 100) * full), high: round((high / 100) * full) };
+}
+
+function measuredTarget(unit: "bpm" | "w", step: WorkoutStepMesg, reference: Reference): StepTarget {
+  const custom = customRange(step);
+  const zone = step.targetValue;
+  const range = zone ? zoneRange(zone, reference) : mapPresent(custom, (percentOrOffset) => absoluteRange(percentOrOffset, reference));
+  return range === null ? unknownTarget(step) : { unit, ...range };
+}
+
+function unknownTarget({ targetType, targetValue }: WorkoutStepMesg): StepTarget {
+  const name = snakeCase(String(targetType));
+  return { unit: "other", name: targetValue ? `${name} zone ${String(targetValue)}` : name };
 }
 
 function stepTarget(step: WorkoutStepMesg, { paced, bpm, w }: References): StepTarget | null {
@@ -55,13 +71,19 @@ function stepTarget(step: WorkoutStepMesg, { paced, bpm, w }: References): StepT
     case "open":
       return null;
     case "speed":
-      return speedTarget(step, paced);
+    case "speedLap":
+      return mapPresent(customRange(step), (range) => speedRange(range, paced)) ?? unknownTarget(step);
     case "heartRate":
-      return rangeTarget("bpm", step.targetHrZone, [step.customTargetHeartRateLow, step.customTargetHeartRateHigh], bpm);
+    case "heartRateLap":
+      return measuredTarget("bpm", step, bpm);
     case "power":
-      return rangeTarget("w", step.targetPowerZone, [step.customTargetPowerLow, step.customTargetPowerHigh], w);
+    case "power3s":
+    case "power10s":
+    case "power30s":
+    case "powerLap":
+      return measuredTarget("w", step, w);
     default:
-      return { unit: "other", name: snakeCase(String(step.targetType)) };
+      return unknownTarget(step);
   }
 }
 
@@ -80,6 +102,11 @@ function plannedReps(step: WorkoutStepMesg, repeats: WorkoutStepMesg[]): number 
     );
 }
 
+function isRepeatedAlone(step: WorkoutStepMesg, repeats: WorkoutStepMesg[]): boolean {
+  const index = Number(step.messageIndex);
+  return repeats.some((repeat) => repeat.durationStep === index && repeat.messageIndex === index + 1);
+}
+
 export function followedWorkout(messages: FitMessages, paced: boolean): FollowedWorkout | null {
   const [workout, ...others] = messages.workoutMesgs ?? [];
   if (workout === undefined || others.length > 0) return null;
@@ -94,6 +121,7 @@ export function followedWorkout(messages: FitMessages, paced: boolean): Followed
         length: stepLength(step),
         target: stepTarget(step, reference),
         reps: plannedReps(step, repeats),
+        repeatedAlone: isRepeatedAlone(step, repeats),
       })),
     },
     stepNumbers: new Map(steps.map((step, position) => [step.messageIndex, position + 1])),

@@ -88,6 +88,28 @@ describe("a workout followed on the watch", () => {
     ]);
   });
 
+  it("does not take the last seconds of a rep, split off by auto-lap, for another rep", async () => {
+    const workout = await followed(
+      [{ ...time(5), ...paceTarget }, { ...time(1), intensity: "recovery" }, repeat(0, 2)],
+      [
+        { step: 0, seconds: 298, meters: 1000 },
+        { step: 0, seconds: 2, meters: 4 },
+        { step: 1, seconds: 60, meters: 100 },
+        { step: 0, seconds: 298, meters: 1000 },
+        { step: 0, seconds: 2, meters: 4 },
+      ],
+    );
+    expect(workout.steps[0]).toMatchObject({ reps_planned: 2, reps_done: 2, done: [{ laps: [1, 2] }, { laps: [4, 5] }] });
+  });
+
+  it("says so when the laps do not carry the step they belong to", async () => {
+    expect(await followed(VO2MAX, [{ seconds: 600, meters: 1000 }])).toEqual({
+      name: "Track night",
+      compliance_score: 49,
+      note: expect.stringMatching(/do not say which step/) as unknown,
+    });
+  });
+
   it("counts the reps of a step repeated with nothing in between, and of repeats inside repeats", async () => {
     const back2back = await followed(
       [distance(1600), repeat(0, 2), { ...time(1), intensity: "rest" }, repeat(0, 2)],
@@ -116,24 +138,30 @@ describe("a workout followed on the watch", () => {
     });
     const steps: WorkoutStepMesg[] = [
       target("heartRate", 70, 80),
+      target("heartRate", 70, 100),
       target("heartRate", 250, 260),
       { ...time(5), targetType: "heartRate", targetValue: 2 },
       { ...time(5), targetType: "heartRate", targetValue: 5 },
       target("power", 90, 100),
       target("power", 1200, 1220),
+      { ...target("power", 1200, 1220), targetType: "power3s" },
+      { ...time(5), targetType: "power", targetValue: 6 },
       target("speed", 8000, 9000),
       { ...time(5), targetType: "cadence", targetValue: 3 },
     ];
     const ride = await followed(steps, steps.map((_, step) => ({ step, seconds: 300, meters: 2550, heartRate: 150, power: 210 })), "cycling");
     expect(ride.steps.map((step) => [step["target"], step.done[0]?.["result"]])).toEqual([
       ["140 to 160 bpm", "on_target"],
+      ["140 to 200 bpm", "on_target"],
       ["150 to 160 bpm", "on_target"],
       ["142 to 158 bpm", "on_target"],
       ["177 to 200 bpm", "below"],
       ["270 to 300 W", "below"],
       ["200 to 220 W", "on_target"],
+      ["200 to 220 W", "on_target"],
+      ["power zone 6", null],
       ["28.8 to 32.4 km/h", "on_target"],
-      ["cadence", null],
+      ["cadence zone 3", null],
     ]);
   });
 

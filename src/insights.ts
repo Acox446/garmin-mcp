@@ -115,9 +115,12 @@ export async function followedWorkoutReport(data: GarminData, { activityId, summ
   const compliance_score = summaryDTO.directWorkoutComplianceScore ?? null;
   if (compliance_score === null) return null;
   const file = await readableFile(data, activityId);
-  if (file === UNREADABLE) return { compliance_score, note: "The activity file could not be read, so the workout's steps are missing." };
+  if (file === UNREADABLE) return { compliance_score, note: "The activity file could not be read, so the workout's steps are missing. Garmin may be failing temporarily; ask again later." };
   if (file.workout === null) return { compliance_score, note: "The activity file holds no single workout to compare with." };
   const { name, steps } = file.workout;
+  if (file.laps.every((lap) => lap.workout_step === null)) {
+    return { name, compliance_score, note: "The activity's laps do not say which step they belong to, so the steps cannot be compared." };
+  }
   return { name, compliance_score, ...workoutComparison(steps, file.laps) };
 }
 

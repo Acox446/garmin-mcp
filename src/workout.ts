@@ -7,12 +7,12 @@ type TargetUnit = "s_per_km" | "km_h" | "bpm" | "w";
 type TargetRange = { unit: TargetUnit; low: number; high: number };
 export type StepTarget = TargetRange | { unit: "other"; name: string };
 export type StepLength = { unit: "s" | "m"; value: number } | { unit: "other"; name: string };
-export type WorkoutStep = { type: string; length: StepLength; target: StepTarget | null; reps: number | null };
+export type WorkoutStep = { type: string; length: StepLength; target: StepTarget | null; reps: number | null; repeatedAlone: boolean };
 export type Workout = { name: string | null; steps: WorkoutStep[] };
 
 type Effort = { step: number; laps: Lap[] };
 
-const COMPLETE_SHARE = 0.99;
+const COMPLETE_WITHIN = 1;
 
 function total(laps: Lap[], field: "duration_s" | "distance_m"): number {
   return sum(laps.map((lap) => lap[field] ?? 0));
@@ -20,7 +20,7 @@ function total(laps: Lap[], field: "duration_s" | "distance_m"): number {
 
 function isComplete(laps: Lap[], length: StepLength): boolean {
   if (length.unit === "other") return false;
-  return total(laps, length.unit === "s" ? "duration_s" : "distance_m") >= length.value * COMPLETE_SHARE;
+  return total(laps, length.unit === "s" ? "duration_s" : "distance_m") >= length.value - COMPLETE_WITHIN;
 }
 
 function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
@@ -33,7 +33,7 @@ function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
       current = undefined;
       continue;
     }
-    const startsNextRep = current !== undefined && step.reps !== 1 && isComplete(current.laps, step.length);
+    const startsNextRep = current !== undefined && step.repeatedAlone && isComplete(current.laps, step.length);
     if (current?.step === number && !startsNextRep) {
       current.laps.push(lap);
     } else {
