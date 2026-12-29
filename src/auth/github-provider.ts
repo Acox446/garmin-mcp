@@ -4,25 +4,16 @@ import {
   OAuthErrorCode,
   type AuthInfo,
   type OAuthClientInformationFull,
-  type OAuthTokenRevocationRequest,
+  type OAuthClientMetadata,
   type OAuthTokens,
+  type OAuthTokenVerifier,
 } from "@modelcontextprotocol/server";
-import {
-  AccessDeniedError,
-  InvalidClientMetadataError,
-  InvalidGrantError,
-  InvalidTargetError,
-  ServerError,
-  type AuthorizationParams,
-  type OAuthError as AuthorizationServerError,
-  type OAuthRegisteredClientsStore,
-  type OAuthServerProvider,
-} from "@modelcontextprotocol/server-legacy/auth";
 import type { GithubUser } from "./github.js";
 import type { Response } from "express";
-import pkceChallenge, { generateChallenge } from "pkce-challenge";
+import pkceChallenge, { generateChallenge, verifyChallenge } from "pkce-challenge";
 import { consentPage, consentPageCsp } from "./consent-page.js";
-import { newSecret, type Grant, type OAuthStore, type PendingAuthorization } from "./oauth-store.js";
+import { newSecret, type Grant, type OAuthStore } from "./oauth-store.js";
+import { isAllowedRedirectUri, matchesRegisteredRedirectUri } from "./redirect-uri.js";
 
 export const BROWSER_COOKIE = "garmin_mcp_auth";
 const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -30,17 +21,17 @@ const CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-const ALLOWED_REDIRECT_URIS = new Set(["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"]);
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-function isAllowedRedirectUri(uri: string): boolean {
-  const url = new URL(uri);
-  return ALLOWED_REDIRECT_URIS.has(uri) || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
-}
-
 export type UpstreamIdentity = {
   authorizeUrl(state: string, codeChallenge: string): URL;
   identify(code: string, codeVerifier: string): Promise<GithubUser>;
+};
+
+type RedirectTarget = { redirectUri: string; state?: string | undefined };
+
+type AuthorizationRequest = RedirectTarget & {
+  codeChallenge: string;
+  scopes: string[];
+  resource: URL | undefined;
 };
 
 type ProviderOptions = {
@@ -51,32 +42,55 @@ type ProviderOptions = {
   resourceUrl: URL;
 };
 
-export class GithubOAuthProvider implements OAuthServerProvider {
-  readonly clientsStore: OAuthRegisteredClientsStore;
+export class GithubOAuthProvider implements OAuthTokenVerifier {
   readonly issuerUrl: URL;
 
   constructor(private readonly options: ProviderOptions) {
-    const { store } = options;
     this.issuerUrl = options.issuerUrl;
-    this.clientsStore = {
-      getClient: (clientId) => store.client(clientId),
-      registerClient: (metadata) => {
-        const rejected = metadata.redirect_uris.filter((uri) => !isAllowedRedirectUri(uri));
-        if (rejected.length > 0) {
-          throw new InvalidClientMetadataError(`redirect_uri not allowed: ${rejected.join(", ")}`);
-        }
-        const client = { ...metadata, client_id: randomUUID(), client_id_issued_at: Math.floor(Date.now() / 1000) };
-        store.saveClient(client);
-        return client;
-      },
+  }
+
+  registerClient(metadata: OAuthClientMetadata): OAuthClientInformationFull {
+    const rejected = metadata.redirect_uris.filter((uri) => !isAllowedRedirectUri(uri));
+    if (rejected.length > 0) {
+      throw new OAuthError(OAuthErrorCode.InvalidClientMetadata, `redirect_uri not allowed: ${rejected.join(", ")}`);
+    }
+    const client = {
+      ...metadata,
+      ...(metadata.token_endpoint_auth_method === "none" ? {} : { client_secret: newSecret(), client_secret_expires_at: 0 }),
+      client_id: randomUUID(),
+      client_id_issued_at: Math.floor(Date.now() / 1000),
     };
+    this.options.store.saveClient(client);
+    return client;
   }
 
-  acceptsClientSecret(clientId: string, secret: string | undefined): boolean {
-    return this.options.store.acceptsClientSecret(clientId, secret);
+  client(clientId: string): OAuthClientInformationFull {
+    const client = this.options.store.client(clientId);
+    if (client === undefined) throw new OAuthError(OAuthErrorCode.InvalidClient, "Invalid client_id");
+    return client;
   }
 
-  async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
+  authenticateClient(clientId: string, secret: string | undefined): OAuthClientInformationFull {
+    const client = this.client(clientId);
+    if (!this.options.store.acceptsClientSecret(clientId, secret)) {
+      throw new OAuthError(OAuthErrorCode.InvalidClient, "Invalid client_secret");
+    }
+    return client;
+  }
+
+  redirectUri(client: OAuthClientInformationFull, requested: string | undefined): string {
+    const [registered, ...others] = client.redirect_uris;
+    if (requested === undefined) {
+      if (registered !== undefined && others.length === 0) return registered;
+      throw new OAuthError(OAuthErrorCode.InvalidRequest, "redirect_uri is required when the client registered several");
+    }
+    if (!client.redirect_uris.some((uri) => matchesRegisteredRedirectUri(requested, uri))) {
+      throw new OAuthError(OAuthErrorCode.InvalidRequest, "Unregistered redirect_uri");
+    }
+    return requested;
+  }
+
+  async authorize(client: OAuthClientInformationFull, params: AuthorizationRequest, res: Response): Promise<void> {
     const resource = this.#resolveResource(params.resource);
     this.options.store.markActive(client.client_id);
     const consentId = newSecret();
@@ -92,7 +106,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
           redirectUri: params.redirectUri,
           codeChallenge: params.codeChallenge,
           ...(params.state === undefined ? {} : { state: params.state }),
-          scopes: params.scopes ?? [],
+          scopes: params.scopes,
           resource,
         },
       },
@@ -107,7 +121,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     });
     res
       .status(200)
-      .set({ "Content-Security-Policy": consentPageCsp(params.redirectUri), "X-Frame-Options": "DENY", "Cache-Control": "no-store" })
+      .set({ "Content-Security-Policy": consentPageCsp(params.redirectUri), "X-Frame-Options": "DENY" })
       .type("html")
       .send(consentPage(client.client_name ?? "An unnamed client", params.redirectUri, consentId));
   }
@@ -115,7 +129,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   async decideConsent(consentId: string, browserSecret: string, allow: boolean): Promise<URL | undefined> {
     if (!allow) {
       const pending = this.options.store.takePending(consentId, browserSecret, false, Date.now());
-      return pending === undefined ? undefined : this.#errorRedirect(pending, new AccessDeniedError("Access was denied"));
+      return pending === undefined ? undefined : this.errorRedirect(pending.params, new OAuthError(OAuthErrorCode.AccessDenied, "Access was denied"));
     }
     const pending = this.options.store.approvePending(consentId, browserSecret, Date.now());
     if (pending === undefined) return undefined;
@@ -130,18 +144,18 @@ export class GithubOAuthProvider implements OAuthServerProvider {
   ): Promise<URL | undefined> {
     const pending = this.options.store.takePending(upstreamState, browserSecret, true, Date.now());
     if (pending === undefined) return undefined;
-    if (upstreamCode === undefined) return this.#errorRedirect(pending, new AccessDeniedError("GitHub sign-in was cancelled"));
+    if (upstreamCode === undefined) return this.errorRedirect(pending.params, new OAuthError(OAuthErrorCode.AccessDenied, "GitHub sign-in was cancelled"));
 
     let user: GithubUser;
     try {
       user = await this.options.github.identify(upstreamCode, pending.upstreamVerifier);
     } catch (error) {
       console.error(`${new Date().toISOString()} GitHub login failed:`, error);
-      return this.#errorRedirect(pending, new ServerError("GitHub sign-in failed"));
+      return this.errorRedirect(pending.params, new OAuthError(OAuthErrorCode.ServerError, "GitHub sign-in failed"));
     }
     if (user.id !== this.options.allowedGithubUserId) {
       console.warn(`${new Date().toISOString()} Denied sign-in for GitHub user ${user.login} (${String(user.id)})`);
-      return this.#errorRedirect(pending, new AccessDeniedError(`GitHub user ${user.login} is not allowed`));
+      return this.errorRedirect(pending.params, new OAuthError(OAuthErrorCode.AccessDenied, `GitHub user ${user.login} is not allowed`));
     }
 
     const code = newSecret();
@@ -157,60 +171,57 @@ export class GithubOAuthProvider implements OAuthServerProvider {
       },
       Date.now() + CODE_TTL_MS,
     );
-    return this.#clientRedirect(pending, { code });
+    return this.#clientRedirect(pending.params, { code });
   }
 
-  challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {
-    const grant = this.options.store.peekCode(authorizationCode, client.client_id, Date.now());
-    if (grant === undefined) throw new InvalidGrantError("Invalid or expired authorization code");
-    return Promise.resolve(grant.codeChallenge);
-  }
-
-  exchangeAuthorizationCode(
+  async exchangeAuthorizationCode(
     client: OAuthClientInformationFull,
     authorizationCode: string,
-    _codeVerifier?: string,
-    redirectUri?: string,
-    resource?: URL,
+    codeVerifier: string,
+    redirectUri: string | undefined,
+    resource: URL | undefined,
   ): Promise<OAuthTokens> {
+    const challenge = this.options.store.codeChallenge(authorizationCode, client.client_id, Date.now());
+    if (challenge === undefined) throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired authorization code");
+    if (!(await verifyChallenge(codeVerifier, challenge))) {
+      throw new OAuthError(OAuthErrorCode.InvalidGrant, "code_verifier does not match the challenge");
+    }
     const grant = this.options.store.takeCode(authorizationCode, client.client_id, Date.now());
-    if (grant === undefined) throw new InvalidGrantError("Invalid or expired authorization code");
+    if (grant === undefined) throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired authorization code");
     if (redirectUri !== undefined && redirectUri !== grant.redirectUri) {
-      throw new InvalidGrantError("redirect_uri does not match the authorization request");
+      throw new OAuthError(OAuthErrorCode.InvalidGrant, "redirect_uri does not match the authorization request");
     }
     if (resource !== undefined && this.#resolveResource(resource) !== grant.resource) {
-      throw new InvalidTargetError("resource does not match the authorization request");
+      throw new OAuthError(OAuthErrorCode.InvalidTarget, "resource does not match the authorization request");
     }
     this.options.store.markSignedIn(client.client_id);
     const { scopes, githubUserId } = grant;
-    return Promise.resolve(this.#issueTokens(client.client_id, randomUUID(), { scopes, resource: grant.resource, githubUserId }));
+    return this.#issueTokens(client.client_id, randomUUID(), { scopes, resource: grant.resource, githubUserId });
   }
 
   exchangeRefreshToken(
     client: OAuthClientInformationFull,
     refreshToken: string,
-    scopes?: string[],
-    resource?: URL,
-  ): Promise<OAuthTokens> {
+    scopes: string[] | undefined,
+    resource: URL | undefined,
+  ): OAuthTokens {
     const stored = this.options.store.refreshToken(refreshToken, Date.now());
     if (stored === undefined || stored.clientId !== client.client_id) {
-      throw new InvalidGrantError("Invalid or expired refresh token");
+      throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired refresh token");
     }
     if (stored.used) {
       this.options.store.deleteTokenFamily(stored.familyId);
       console.warn(`${new Date().toISOString()} A used refresh token was presented again; that sign-in is revoked`);
-      throw new InvalidGrantError("Invalid or expired refresh token");
+      throw new OAuthError(OAuthErrorCode.InvalidGrant, "Invalid or expired refresh token");
     }
     if (resource !== undefined && this.#resolveResource(resource) !== stored.grant.resource) {
-      throw new InvalidTargetError("resource does not match the original grant");
+      throw new OAuthError(OAuthErrorCode.InvalidTarget, "resource does not match the original grant");
     }
     if (scopes?.some((scope) => !stored.grant.scopes.includes(scope))) {
-      throw new InvalidGrantError("Requested scopes exceed the original grant");
+      throw new OAuthError(OAuthErrorCode.InvalidGrant, "Requested scopes exceed the original grant");
     }
     this.options.store.markRefreshTokenUsed(refreshToken);
-    return Promise.resolve(
-      this.#issueTokens(client.client_id, stored.familyId, { ...stored.grant, scopes: scopes ?? stored.grant.scopes }),
-    );
+    return this.#issueTokens(client.client_id, stored.familyId, { ...stored.grant, scopes: scopes ?? stored.grant.scopes });
   }
 
   verifyAccessToken(token: string): Promise<AuthInfo> {
@@ -228,21 +239,20 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     });
   }
 
-  revokeToken(_client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {
-    this.options.store.deleteToken(request.token);
-    return Promise.resolve();
+  revokeToken(client: OAuthClientInformationFull, token: string): void {
+    this.options.store.deleteToken(token, client.client_id);
   }
 
-  #clientRedirect(pending: PendingAuthorization, params: Record<string, string>): URL {
-    const redirect = new URL(pending.params.redirectUri);
+  errorRedirect(target: RedirectTarget, error: OAuthError): URL {
+    return this.#clientRedirect(target, { error: error.code, error_description: error.message });
+  }
+
+  #clientRedirect({ redirectUri, state }: RedirectTarget, params: Record<string, string>): URL {
+    const redirect = new URL(redirectUri);
     for (const [key, value] of Object.entries(params)) redirect.searchParams.set(key, value);
-    if (pending.params.state !== undefined) redirect.searchParams.set("state", pending.params.state);
+    if (state !== undefined) redirect.searchParams.set("state", state);
     redirect.searchParams.set("iss", this.issuerUrl.href);
     return redirect;
-  }
-
-  #errorRedirect(pending: PendingAuthorization, error: AuthorizationServerError): URL {
-    return this.#clientRedirect(pending, { error: error.errorCode, error_description: error.message });
   }
 
   #resolveResource(requested: URL | undefined): string {
@@ -251,7 +261,7 @@ export class GithubOAuthProvider implements OAuthServerProvider {
     const normalized = new URL(requested.href);
     normalized.hash = "";
     if (normalized.href.replace(/\/$/, "") !== expected.replace(/\/$/, "")) {
-      throw new InvalidTargetError(`Unknown resource ${requested.href}`);
+      throw new OAuthError(OAuthErrorCode.InvalidTarget, `Unknown resource ${requested.href}`);
     }
     return expected;
   }

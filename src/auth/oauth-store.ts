@@ -77,7 +77,8 @@ export class OAuthStore {
     const row = this.db
       .prepare<[string], { secret_hash: string | null }>("SELECT secret_hash FROM oauth_clients WHERE client_id = ?")
       .get(clientId);
-    if (row === undefined || row.secret_hash === null) return true;
+    if (row === undefined) return false;
+    if (row.secret_hash === null) return true;
     return secret !== undefined && sha256Hex(secret) === row.secret_hash;
   }
 
@@ -122,13 +123,13 @@ export class OAuthStore {
       .run(sha256Hex(code), clientId, JSON.stringify(grant), expiresAt);
   }
 
-  peekCode(code: string, clientId: string, now: number): CodeGrant | undefined {
+  codeChallenge(code: string, clientId: string, now: number): string | undefined {
     const row = this.db
       .prepare<[string, string, number], { grant_data: string }>(
         "SELECT grant_data FROM oauth_codes WHERE code_hash = ? AND client_id = ? AND expires_at > ?",
       )
       .get(sha256Hex(code), clientId, now);
-    return row === undefined ? undefined : codeGrantSchema.parse(JSON.parse(row.grant_data));
+    return row === undefined ? undefined : codeGrantSchema.parse(JSON.parse(row.grant_data)).codeChallenge;
   }
 
   takeCode(code: string, clientId: string, now: number): CodeGrant | undefined {
@@ -163,8 +164,8 @@ export class OAuthStore {
     this.db.prepare("UPDATE oauth_tokens SET used = 1 WHERE token_hash = ?").run(sha256Hex(token));
   }
 
-  deleteToken(token: string): void {
-    this.db.prepare("DELETE FROM oauth_tokens WHERE token_hash = ?").run(sha256Hex(token));
+  deleteToken(token: string, clientId: string): void {
+    this.db.prepare("DELETE FROM oauth_tokens WHERE token_hash = ? AND client_id = ?").run(sha256Hex(token), clientId);
   }
 
   deleteTokenFamily(familyId: string): void {

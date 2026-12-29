@@ -278,7 +278,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | Path | Role |
 | --- | --- |
 | `src/server.ts`, `src/app.ts` | Entry point and Express app: OAuth routes, `/mcp`, Origin checks |
-| `src/auth/` | OAuth 2.1 provider: dynamic client registration (Claude and loopback redirect URIs only), consent page bound to the browser, PKCE, rotating refresh tokens, GitHub sign-in restricted to one user ID |
+| `src/auth/` | OAuth 2.1 authorization server: its endpoints and rate limits, dynamic client registration (Claude and loopback redirect URIs only), consent page bound to the browser, PKCE, rotating refresh tokens, GitHub sign-in restricted to one user ID |
 | `src/garmin/` | Personal API client and response schemas (zod); ranges are split into 28-day chunks |
 | `src/store.ts`, `src/data.ts`, `src/db.ts` | SQLite cache, freshness rules and migrations |
 | `src/fit.ts` | FIT decoding: laps, run analysis, rest-free best efforts |
@@ -302,7 +302,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 - **New accounts need history.** Readiness needs about 3 weeks of data, the load-spike flag 28 days, and fitness (CTL) about 6 weeks to settle. Comparisons and trends give a change only when both periods have data, and a trend's slope needs at least 5 days with a value. They leave out the days before the first day with any data, a day of watch data or an activity, whichever comes first, and say so in a note.
 - **Today is not over.** Comparisons and trends count today's training as partial and leave today out of step, stress and Body Battery averages. Training load leaves today out until it has an activity with training load, so on a rest day the figures only move once the day is over.
 - **The key's expiry date is typed in by hand.** Garmin does not report it, so the warnings are only as good as the date recorded.
-- **The OAuth server is deprecated upstream.** It is built on `@modelcontextprotocol/server-legacy`, which is frozen, and has to be replaced before MCP SDK v3.
+- **Claude registers itself through Dynamic Client Registration**, which the MCP specification deprecated on 2026-07-28 in favour of Client ID Metadata Documents. Claude supports both; this server does not support the newer one yet.
 
 ## Disclaimer
 
