@@ -1,127 +1,184 @@
+import { sum } from "./analytics/stats.js";
 import type { Lap } from "./fit.js";
-import { sumOfLaps, type ComparedStep, type Effort, type StepLength } from "./workout.js";
+import type { ComparedStep, Effort, StepLength } from "./workout.js";
 
 export type PlanBlock = { repeat: number; steps: Omit<ComparedStep, "reps">[] };
 
-const INTERVAL_TOLERANCE = 0.1;
-const OTHER_TOLERANCE = 0.5;
-const MIN_INTERVALS_FOUND = 0.6;
-const MIN_SHARE_OF_CUT_REP = 0.5;
-const STEP_NOT_DONE_COST = 1;
-const REP_CUT_SHORT_COST = 1;
-const LAP_LEFT_OVER_COST = 0.1;
-const CLEARLY_CHEAPER = 0.1;
+const LONGEST_REP_SHARE = 1.15;
+const SHORTEST_REP_SHARE = 0.5;
+const MIN_REPS_DONE_SHARE = 0.6;
+const MIN_SPEED_CONTRAST = 1.1;
+const FAST_FROM_SHARE_OF_CONTRAST = 0.6;
+const MAX_MISPLACED_SHARE = 0.15;
+const CLEARLY_CHEAPER_S = 20;
+const STEP_SKIPPED_COST_S = 10;
+const LAP_LEFT_OVER_COST_S = 5;
+const REP_MISFIT_WEIGHT = 0.5;
+const OTHER_MISFIT_WEIGHT = 0.1;
+const LONGEST_RUN_SHARE = 1.5;
+const LONGEST_OTHER_SHARE = 4;
+const SPEED_LIMITS_TRIED = 6;
 const AUTO_LAP = "distance";
 
-type Slot = { step: number; isInterval: boolean; length: StepLength; canBeSkipped: boolean; canBeCutShort: boolean };
-type Alignment = { cost: number; efforts: Effort[]; intervals: string };
+type Slot = { step: number; isInterval: boolean; length: StepLength; slotAfterBlock: number; isFirstRep: boolean };
+type TimedLap = { lap: Lap; seconds: number; meters: number; speed: number };
+type Alignment = { cost: number; misfit: number; efforts: Effort[]; reps: string };
+type Reading = { cost: number; efforts: Effort[]; reps: string };
 
 export function planSteps(blocks: PlanBlock[]): ComparedStep[] {
   return blocks.flatMap(({ repeat, steps }) => steps.map((step) => ({ ...step, reps: repeat })));
 }
 
-function isRest(type: string): boolean {
-  return type === "recovery" || type === "rest";
-}
-
 function slotsOf(blocks: PlanBlock[]): Slot[] {
+  const slots: Slot[] = [];
   let stepsBefore = 0;
-  return blocks.flatMap(({ repeat, steps }) => {
-    const firstStep = stepsBefore + 1;
+  for (const { repeat, steps } of blocks) {
+    const slotAfterBlock = slots.length + repeat * steps.length;
+    for (let rep = 0; rep < repeat; rep++) {
+      steps.forEach(({ type, length }, index) => {
+        slots.push({ step: stepsBefore + index + 1, isInterval: type === "interval", length, slotAfterBlock, isFirstRep: rep === 0 });
+      });
+    }
     stepsBefore += steps.length;
-    return Array.from({ length: repeat }, (_, rep) =>
-      steps.map(({ type, length }, index) => ({
-        step: firstStep + index,
-        isInterval: type === "interval",
-        length,
-        canBeCutShort: repeat > 1 && rep === repeat - 1 && type === "interval",
-        canBeSkipped: repeat > 1 && rep === repeat - 1 && index === steps.length - 1 && isRest(type),
-      })),
-    ).flat();
-  });
+  }
+  return slots;
 }
 
-function shareOf(length: StepLength, laps: Lap[]): number {
+function timed(lap: Lap): TimedLap {
+  const seconds = lap.duration_s ?? 0;
+  const meters = lap.distance_m ?? 0;
+  return { lap, seconds, meters, speed: seconds === 0 ? 0 : meters / seconds };
+}
+
+function shareOf({ length }: Slot, seconds: number, meters: number): number {
   if (length.unit === "other") return 1;
-  return sumOfLaps(laps, length.unit === "s" ? "duration_s" : "distance_m") / length.value;
+  return (length.unit === "s" ? seconds : meters) / length.value;
 }
 
-function mainLaps(laps: Lap[]): number[] {
-  const longest = Math.max(...laps.map((lap) => lap.duration_s ?? 0));
-  return laps.filter((lap) => (lap.duration_s ?? 0) >= longest / 2).map((lap) => lap.index);
+function mainLaps(laps: TimedLap[]): string {
+  const longest = Math.max(...laps.map(({ seconds }) => seconds));
+  return laps
+    .filter(({ seconds }) => seconds >= longest / 2)
+    .map(({ lap }) => lap.index)
+    .join(",");
 }
 
-function withEffort(slot: Slot, laps: Lap[], cost: number, rest: Alignment): Alignment {
-  return {
-    cost: cost + rest.cost,
-    efforts: [{ step: slot.step, laps }, ...rest.efforts],
-    intervals: slot.isInterval ? `${mainLaps(laps).join(",")};${rest.intervals}` : rest.intervals,
-  };
-}
-
-function twoCheapest(alignments: Alignment[]): Alignment[] {
-  const cheapest = new Map<string, Alignment>();
+function twoCheapest<T extends Reading>(alignments: T[]): T[] {
+  const cheapest = new Map<string, T>();
   for (const alignment of alignments.toSorted((a, b) => a.cost - b.cost)) {
-    if (!cheapest.has(alignment.intervals)) cheapest.set(alignment.intervals, alignment);
+    if (!cheapest.has(alignment.reps)) cheapest.set(alignment.reps, alignment);
   }
   return [...cheapest.values()].slice(0, 2);
 }
 
-function alignmentsStartingWith(slot: Slot, laps: Lap[], restFrom: (lapCount: number) => Alignment[]): Alignment[] {
-  const tolerance = slot.isInterval ? INTERVAL_TOLERANCE : OTHER_TOLERANCE;
-  const minShare = slot.canBeCutShort ? MIN_SHARE_OF_CUT_REP : 1 - tolerance;
-  const alignments: Alignment[] = [];
-  for (let count = 1; count <= laps.length; count++) {
-    const covered = laps.slice(0, count);
-    const share = shareOf(slot.length, covered);
-    if (share > 1 + tolerance) break;
-    const isLast = count === laps.length;
-    if (share >= minShare) {
-      const endsUnpressed = slot.length.unit === "other" && !isLast && covered.at(-1)?.trigger === AUTO_LAP;
-      const cost = Math.abs(share - 1) + (share < 1 - tolerance ? REP_CUT_SHORT_COST : 0);
-      if (!endsUnpressed) alignments.push(...restFrom(count).map((rest) => withEffort(slot, covered, cost, rest)));
-    } else if (isLast && (!slot.isInterval || share >= MIN_SHARE_OF_CUT_REP)) {
-      alignments.push(...restFrom(count).map((rest) => withEffort(slot, covered, 1 - share, rest)));
-    } else if (isLast) {
-      alignments.push(...restFrom(count).map((rest) => ({ ...rest, cost: rest.cost + STEP_NOT_DONE_COST })));
-    }
-  }
-  return alignments;
-}
+function alignmentsAt(slots: Slot[], laps: TimedLap[], fastFrom: number): Alignment[] {
+  const known = new Map<number, Alignment[]>();
 
-function cheapestAlignments(slots: Slot[], laps: Lap[]): Alignment[] {
-  const known = new Map<string, Alignment[]>();
-  const from = (slotIndex: number, lapIndex: number): Alignment[] => {
+  function secondsMisplaced(isInterval: boolean, { speed, seconds }: TimedLap): number {
+    return speed >= fastFrom === isInterval ? 0 : seconds;
+  }
+
+  function startingWith(slot: Slot, slotIndex: number, lapIndex: number): Alignment[] {
+    const alignments: Alignment[] = [];
+    let [seconds, meters, misplaced] = [0, 0, 0];
+    for (const [offset, lap] of laps.slice(lapIndex).entries()) {
+      seconds += lap.seconds;
+      meters += lap.meters;
+      misplaced += secondsMisplaced(slot.isInterval, lap);
+      const share = shareOf(slot, seconds, meters);
+      if (share > (slot.isInterval ? LONGEST_REP_SHARE : LONGEST_OTHER_SHARE)) break;
+      if (slot.isInterval && share < SHORTEST_REP_SHARE) continue;
+      const next = lapIndex + offset + 1;
+      if (slot.length.unit === "other" && next < laps.length && lap.lap.trigger === AUTO_LAP) continue;
+      const secondsOff = share === 0 ? 0 : (Math.abs(share - 1) * seconds) / share;
+      const misfit = secondsOff * (slot.isInterval ? REP_MISFIT_WEIGHT : OTHER_MISFIT_WEIGHT);
+      const covered = laps.slice(lapIndex, next);
+      const effort = { step: slot.step, laps: covered.map((each) => each.lap) };
+      for (const rest of from(slotIndex + 1, next)) {
+        alignments.push({
+          cost: misplaced + misfit + rest.cost,
+          misfit: misfit + rest.misfit,
+          efforts: [effort, ...rest.efforts],
+          reps: slot.isInterval ? `${mainLaps(covered)};${rest.reps}` : rest.reps,
+        });
+      }
+    }
+    return alignments;
+  }
+
+  function from(slotIndex: number, lapIndex: number): Alignment[] {
     const slot = slots[slotIndex];
-    if (slot === undefined) return [{ cost: (laps.length - lapIndex) * LAP_LEFT_OVER_COST, efforts: [], intervals: "" }];
-    if (lapIndex === laps.length) return [{ cost: (slots.length - slotIndex) * STEP_NOT_DONE_COST, efforts: [], intervals: "" }];
-    const key = `${String(slotIndex)}:${String(lapIndex)}`;
+    if (slot === undefined || lapIndex === laps.length) {
+      const leftOver = laps.slice(lapIndex);
+      const misfit = leftOver.length * LAP_LEFT_OVER_COST_S;
+      return [{ cost: sum(leftOver.map((lap) => secondsMisplaced(false, lap))) + misfit, misfit, efforts: [], reps: "" }];
+    }
+    const key = slotIndex * (laps.length + 1) + lapIndex;
     const cached = known.get(key);
     if (cached !== undefined) return cached;
-    const skipped = slot.canBeSkipped ? from(slotIndex + 1, lapIndex) : [];
+    const skipped = slot.isInterval ? [] : from(slotIndex + 1, lapIndex);
     const cheapest = twoCheapest([
-      ...skipped.map((rest) => ({ ...rest, cost: rest.cost + STEP_NOT_DONE_COST })),
-      ...alignmentsStartingWith(slot, laps.slice(lapIndex), (lapCount) => from(slotIndex + 1, lapIndex + lapCount)),
+      ...startingWith(slot, slotIndex, lapIndex),
+      ...skipped.map((rest) => ({ ...rest, cost: rest.cost + STEP_SKIPPED_COST_S, misfit: rest.misfit + STEP_SKIPPED_COST_S })),
+      ...(slot.isFirstRep ? [] : from(slot.slotAfterBlock, lapIndex)),
     ]);
     known.set(key, cheapest);
     return cheapest;
-  };
+  }
+
   return from(0, 0);
 }
 
-function alignSingleStep({ step, length }: Slot, laps: Lap[]): Effort[] | null {
-  return shareOf(length, laps) > 1 + OTHER_TOLERANCE ? null : [{ step, laps }];
+function totalSeconds(laps: TimedLap[]): number {
+  return sum(laps.map(({ seconds }) => seconds));
+}
+
+function totalMeters(laps: TimedLap[]): number {
+  return sum(laps.map(({ meters }) => meters));
+}
+
+function speedPerMeterCovered(laps: TimedLap[]): number {
+  return sum(laps.map(({ meters, speed }) => meters * speed)) / totalMeters(laps);
+}
+
+function widestSpeedGaps(laps: TimedLap[]): number[] {
+  const speeds = laps.map(({ speed }) => speed).sort((a, b) => a - b);
+  const gaps = speeds.slice(1).map((speed, index) => ({ speed, width: speed - (speeds[index] ?? 0) }));
+  return gaps
+    .sort((a, b) => b.width - a.width)
+    .slice(0, SPEED_LIMITS_TRIED)
+    .map(({ speed }) => speed);
+}
+
+function readingOf({ misfit, efforts, reps }: Alignment, slots: Slot[], laps: TimedLap[]): Reading[] {
+  const intervalSteps = new Set(slots.filter((slot) => slot.isInterval).map((slot) => slot.step));
+  const repsDone = efforts.filter((effort) => intervalSteps.has(effort.step));
+  if (repsDone.length < slots.filter((slot) => slot.isInterval).length * MIN_REPS_DONE_SHARE) return [];
+  const inReps = new Set(repsDone.flatMap((rep) => rep.laps));
+  const { fast = [], easy = [] } = Object.groupBy(laps, ({ lap }) => (inReps.has(lap) ? "fast" : "easy"));
+  const allSame = slots.every((slot) => slot.isInterval === slots[0]?.isInterval);
+  if (allSame && (fast.length === 0 || easy.length === 0)) return [{ cost: misfit, efforts, reps }];
+  if (fast.length === 0 || easy.length === 0) return [];
+  const [fastSpeed, easySpeed] = [speedPerMeterCovered(fast), speedPerMeterCovered(easy)];
+  if (fastSpeed < easySpeed * MIN_SPEED_CONTRAST) return [];
+  const fastFrom = easySpeed + (fastSpeed - easySpeed) * FAST_FROM_SHARE_OF_CONTRAST;
+  const misplaced = totalSeconds([...fast.filter(({ speed }) => speed < fastFrom), ...easy.filter(({ speed }) => speed >= fastFrom)]);
+  return misplaced > totalSeconds(fast) * MAX_MISPLACED_SHARE ? [] : [{ cost: misplaced + misfit, efforts, reps }];
 }
 
 export function alignToPlan(blocks: PlanBlock[], laps: Lap[]): Effort[] | null {
   const slots = slotsOf(blocks);
   const [first, ...others] = slots;
   if (first === undefined || laps.length === 0) return null;
-  if (others.length === 0) return alignSingleStep(first, laps);
-  const [best, runnerUp] = cheapestAlignments(slots, laps);
-  if (best === undefined || (runnerUp !== undefined && runnerUp.cost - best.cost < CLEARLY_CHEAPER)) return null;
-  const intervals = new Set(slots.filter((slot) => slot.isInterval).map((slot) => slot.step));
-  const planned = slots.filter((slot) => slot.isInterval).length;
-  const found = best.efforts.filter((effort) => intervals.has(effort.step)).length;
-  return found < planned * MIN_INTERVALS_FOUND ? null : best.efforts;
+  const timedLaps = laps.map(timed);
+  if (others.length === 0) return alignSingleStep(first, timedLaps);
+  const alignments = [0, ...widestSpeedGaps(timedLaps)].flatMap((fastFrom) => alignmentsAt(slots, timedLaps, fastFrom));
+  const [best, runnerUp] = twoCheapest(alignments.flatMap((alignment) => readingOf(alignment, slots, timedLaps)));
+  if (best === undefined || (runnerUp !== undefined && runnerUp.cost - best.cost < CLEARLY_CHEAPER_S)) return null;
+  return best.efforts;
+}
+
+function alignSingleStep(slot: Slot, laps: TimedLap[]): Effort[] | null {
+  const share = shareOf(slot, totalSeconds(laps), totalMeters(laps));
+  return share > LONGEST_RUN_SHARE ? null : [{ step: slot.step, laps: laps.map(({ lap }) => lap) }];
 }

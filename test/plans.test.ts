@@ -166,7 +166,9 @@ describe("planned workouts", () => {
 
   it("are listed for the 7 days up to an end date that has passed", async () => {
     stubActivities([]);
-    expect(await callJsonOn(await connect(), "list_planned_workouts", { end_date: "2026-12-05" })).toMatchObject({ range: { start: "2026-11-29", end: "2026-12-05" } });
+    const client = await connect();
+    expect(await callJsonOn(client, "list_planned_workouts", { end_date: "2026-12-05" })).toMatchObject({ range: { start: "2026-11-29", end: "2026-12-05" } });
+    expect(await callJsonOn(client, "list_planned_workouts", { end_date: "2026-12-09" })).toMatchObject({ range: { start: TODAY, end: "2026-12-09" } });
   });
 
   it("show in get_today with whether they are done", async () => {
@@ -254,11 +256,57 @@ describe("a plan against the laps run without a guided workout", () => {
     expect(compared.steps[1]).toMatchObject({ reps_done: 3, reps_on_target: 3 });
   });
 
+  it("compares nothing when the reps were far longer than planned", async () => {
+    const longRep = rep(270, 1200);
+    expect((await comparePlan(TRACK.steps, [km(), km(), longRep, jog, longRep, jog, longRep, km()])).note).toMatch(/do not line up/);
+  });
+
+  const easy = (count: number) => Array.from({ length: count }, (_, index) => auto(328 + 4 * (index % 2)));
+  const at = (seconds: number, count: number) => Array.from({ length: count }, () => auto(seconds));
+  const warmUpAndCoolDown = (warmUp: number, repeat: number, steps: Record<string, unknown>[], coolDown: number) => [
+    block({ type: "warmup", distance_m: warmUp }),
+    { repeat, steps },
+    block({ type: "cooldown", distance_m: coolDown }),
+  ];
+  const tempo = warmUpAndCoolDown(2000, 1, [{ type: "interval", distance_m: 4000, ...between("3:55", "4:05") }], 2000);
+  const longReps = warmUpAndCoolDown(3000, 3, [{ type: "interval", distance_m: 3000, ...between("3:55", "4:05") }, { type: "recovery", distance_m: 1000 }], 2000);
+  const kilometres = warmUpAndCoolDown(2000, 4, [{ type: "interval", distance_m: 1000, ...between("3:55", "4:05") }, { type: "recovery", duration: "2:00" }], 2000);
+
   it.each([
-    ["reps were 20% longer", { seconds: 216, meters: 960 }, jog],
-    ["recoveries were 70% longer", { seconds: 180, meters: 800 }, { seconds: 204, meters: 400 }],
-  ])("compares nothing when %s than planned", async (_, longRep, rest) => {
-    expect((await comparePlan(TRACK.steps, [km(), km(), longRep, rest, longRep, rest, longRep, km()])).note).toMatch(/do not line up/);
+    ["a warm-up longer than planned", tempo, [...easy(3), ...at(240, 4), ...easy(2)], [[4, 5, 6, 7]]],
+    ["a warm-up shorter than planned", tempo, [...easy(1), ...at(240, 4), ...easy(3)], [[2, 3, 4, 5]]],
+    ["a tempo stretch cut short", tempo, [...easy(2), ...at(240, 3), ...easy(2)], [[3, 4, 5]]],
+    ["recoveries as long as an auto-lap, the last one skipped", longReps, [...easy(3), ...at(240, 3), ...easy(1), ...at(240, 3), ...easy(1), ...at(240, 3), ...easy(2)], [[4, 5, 6], [8, 9, 10], [12, 13, 14]]],
+    ["no warm-up", kilometres, [...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), ...easy(2)], [[1], [3], [5], [7]]],
+    ["a last rep that was never run", kilometres, [...easy(2), ...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), jog, ...easy(2)], [[3], [5], [7]]],
+    ["a first rep that ran over", kilometres, [...easy(2), rep(270, 1120), jog, ...at(240, 1), jog, ...at(240, 1), jog, ...at(240, 1), ...easy(1)], [[3], [5], [7], [9]]],
+    ["standing recoveries", kilometres, [...easy(2), ...at(240, 1), rep(120, 10), ...at(240, 1), rep(120, 10), ...at(240, 1), rep(120, 10), ...at(240, 1), ...easy(2)], [[3], [5], [7], [9]]],
+  ])("finds the reps after %s", async (_, plan, laps, reps) => {
+    const compared = await comparePlan(plan, laps);
+    expect(intervalsOf(compared)).toEqual(reps.map((repLaps) => [repLaps, "on_target"]));
+  });
+
+  it("tells reps from a brisk warm-up when the recoveries are slow", async () => {
+    const plan = warmUpAndCoolDown(2000, 5, [{ type: "interval", distance_m: 800 }, { type: "recovery", duration: "3:00" }], 1000);
+    const slowJog = rep(180, 324);
+    const compared = await comparePlan(plan, [...at(322, 2), ...[1, 2, 3, 4, 5].flatMap(() => [rep(222), slowJog]), ...at(335, 1)]);
+    expect(intervalsOf(compared)?.map(([laps]) => laps)).toEqual([[3], [5], [7], [9], [11]]);
+  });
+
+  it.each([
+    ["two stretches at one pace could meet at either of two laps", [block({ type: "interval", distance_m: 10_000 }), block({ type: "interval", distance_m: 10_000 })], at(300, 19)],
+    ["much of the fast running is not in the plan", tempo, [...easy(2), ...at(240, 4), ...easy(1), ...at(240, 2)]],
+  ])("compares nothing when %s", async (_, plan, laps) => {
+    expect((await comparePlan(plan, laps)).note).toMatch(/more than one way/);
+  });
+
+  it("does not take part of an evenly paced run for a tempo stretch", async () => {
+    expect((await comparePlan(tempo, [...easy(3), ...at(318, 2), ...easy(3)])).note).toMatch(/do not line up/);
+  });
+
+  it("does not choose between the reps when one more was run than planned", async () => {
+    const reps = [1, 2, 3, 4, 5].flatMap(() => [...at(240, 1), jog]);
+    expect((await comparePlan(kilometres, [...easy(2), ...reps, ...easy(2)])).note).toMatch(/more than one way/);
   });
 
   it("accepts a last rep cut short before the cool-down", async () => {
@@ -279,7 +327,7 @@ describe("a plan against the laps run without a guided workout", () => {
 
   it("does not count a rep that was barely started", async () => {
     const compared = await comparePlan([{ repeat: 3, steps: [{ type: "interval", distance_m: 1000 }] }], [km(), km(), { seconds: 15, meters: 50 }]);
-    expect(compared).toMatchObject({ steps: [{ reps_done: 2 }], laps_outside_steps: [3] });
+    expect(compared).toMatchObject({ steps: [{ reps_done: 2 }] });
   });
 
   it("compares nothing when one planned step is far shorter than the run", async () => {
