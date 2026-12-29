@@ -150,6 +150,9 @@ With `PRIVATE_API_PORT` set, the server also answers plain JSON on a second port
 | `GET /today` | `get_today`, with the last 7 days' activities, the full `get_readiness` and `get_training_load` summaries and `previous_weeks_load`: the load of each complete 7-day block before the current one, newest first, up to 4 |
 | `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, plus the nights and the sessions |
 | `GET /patterns` | `get_patterns` and `get_running_performance` for today |
+| `POST /refresh` | Reads yesterday and today again from Garmin, also when they were read less than a minute ago, and returns the records read per data type |
+
+Here "today" lasts until you have slept: after midnight these requests stay on the day before until that night's sleep arrives or half of your usual night has passed (midnight, with fewer than 7 nights known). `day_ends_at` in `/today` says when that is. `watch_data_through` and the Body Battery values also include what the watch has recorded since midnight.
 
 When Garmin fails temporarily it answers 503 with the reason in `error`.
 

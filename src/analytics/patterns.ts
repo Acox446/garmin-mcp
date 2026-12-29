@@ -8,7 +8,7 @@ import { median, present, quantile, sum } from "./stats.js";
 
 export const PATTERN_WINDOW_DAYS = 90;
 const DAY_MINUTES = 1440;
-const TIMING_NIGHTS = 14;
+export const TIMING_NIGHTS = 14;
 const MIN_TIMING_NIGHTS = 7;
 const MIN_WEEKENDS = 3;
 const HARD_ZONE_SECONDS = 600;
@@ -76,15 +76,25 @@ function isWeekend(date: string): boolean {
   return [0, 6].includes(new Date(`${date}T00:00:00Z`).getUTCDay());
 }
 
+function usualNight(nights: TimedNight[]): Omit<TimedNight, "date"> | null {
+  const asleep = median(nights.map((night) => night.asleep));
+  const awake = median(nights.map((night) => night.awake));
+  return nights.length < MIN_TIMING_NIGHTS || asleep === null || awake === null ? null : { asleep, awake };
+}
+
+export function middleOfUsualNight(sleep: DailySleep[]): number | null {
+  return mapPresent(usualNight(timedNights(sleep)), ({ asleep, awake }) => (asleep + awake) / 2);
+}
+
 function sleepTiming(sleep: DailySleep[], asOf: string) {
   const nights = timedNights(sleep);
   const fortnight = { start: addDays(asOf, 1 - TIMING_NIGHTS), end: asOf };
   const recent = nights.filter(({ date }) => within(fortnight, date));
-  const asleep = median(recent.map((night) => night.asleep));
-  const awake = median(recent.map((night) => night.awake));
-  if (recent.length < MIN_TIMING_NIGHTS || asleep === null || awake === null) {
+  const usual = usualNight(recent);
+  if (usual === null) {
     return { nights: recent.length, nights_needed: MIN_TIMING_NIGHTS, usual: null, tonight: null, weekend_shift: null };
   }
+  const { asleep, awake } = usual;
   const lastNight = sleep.find((night) => night.calendarDate === asOf);
   const need = lastNight?.nextSleepNeed?.actual ?? null;
   const awakeAtNight = median(present(sleep.filter((night) => within(fortnight, night.calendarDate)).map((night) => night.awakeSleepSeconds))) ?? 0;

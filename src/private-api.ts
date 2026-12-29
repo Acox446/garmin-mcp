@@ -1,22 +1,48 @@
 import { createMcpExpressApp } from "@modelcontextprotocol/express";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { effortMinutes } from "./analytics/patterns.js";
+import { effortMinutes, middleOfUsualNight, TIMING_NIGHTS } from "./analytics/patterns.js";
 import { readinessTrends, TREND_LEAD_IN_DAYS } from "./analytics/readiness.js";
-import { sum } from "./analytics/stats.js";
-import type { GarminData } from "./data.js";
-import { addDays, eachDate, localToday, within, type DateRange } from "./dates.js";
+import { present, quantile, sum } from "./analytics/stats.js";
+import { uploadedThrough, type GarminData } from "./data.js";
+import { addDays, eachDate, localDateTime, localMidnight, localToday, within, type DateRange } from "./dates.js";
 import { GarminTemporarilyUnavailable } from "./garmin/client.js";
 import type { GoalStore } from "./goals.js";
 import { dailyLoadReport, patternsReport, readinessSummary, runningReport, trainingLoadSummary } from "./insights.js";
 import { fetchToday, todayAnswer } from "./overview.js";
 import { mapPresent } from "./units.js";
-import { activityListItem, sleepBriefView } from "./views.js";
+import { activityListItem, dailySummaryBriefView, sleepBriefView } from "./views.js";
 
 const WEEK_DAYS = 7;
 const PREVIOUS_WEEKS = 4;
 
 const historyQuery = z.object({ days: z.coerce.number().int().min(WEEK_DAYS).max(92) });
+
+type Day = { date: string; endsAt: number };
+
+async function currentDay(data: GarminData): Promise<Day> {
+  const today = localToday();
+  const yesterday = addDays(today, -1);
+  const nights = await data.daily("sleep", { start: addDays(today, -TIMING_NIGHTS), end: today });
+  const middle = Math.max(0, middleOfUsualNight(nights) ?? 0);
+  const endOf = (date: string) => localMidnight(addDays(date, 1)) + middle * 60_000;
+  const slept = nights.some((night) => night.calendarDate === today);
+  const date = !slept && Date.now() < endOf(yesterday) ? yesterday : today;
+  return { date, endsAt: endOf(date) };
+}
+
+async function watchSince(data: GarminData, date: string) {
+  const summaries = await data.daily("daily_summary", { start: date, end: localToday() });
+  const views = summaries.map(dailySummaryBriefView);
+  return {
+    through: summaries.map(uploadedThrough).findLast((time) => time !== null) ?? null,
+    bodyBattery: {
+      body_battery_min: quantile(present(views.map((view) => view.body_battery_min)), 0),
+      body_battery_max: quantile(present(views.map((view) => view.body_battery_max)), 1),
+      body_battery_latest: present(views.map((view) => view.body_battery_latest)).at(-1) ?? null,
+    },
+  };
+}
 
 async function previousWeekLoads(data: GarminData, lastDay: string): Promise<number[]> {
   const end = addDays(lastDay, -WEEK_DAYS);
@@ -28,13 +54,17 @@ async function previousWeekLoads(data: GarminData, lastDay: string): Promise<num
 }
 
 async function today(data: GarminData, goals: GoalStore) {
-  const date = localToday();
+  const { date, endsAt } = await currentDay(data);
   const facts = await fetchToday(data, goals, date);
   const lastDay = facts.load.last_14_days.at(-1)?.date;
-  const { recent_activities, ...answer } = todayAnswer(facts);
+  const { recent_activities, day, ...answer } = todayAnswer(facts);
+  const watch = await watchSince(data, date);
   const activities = await data.activities({ start: addDays(date, 1 - WEEK_DAYS), end: date });
   return {
     ...answer,
+    day_ends_at: localDateTime(endsAt),
+    watch_data_through: watch.through,
+    day: mapPresent(day, (summary) => ({ ...summary, ...watch.bodyBattery })),
     last_7_days_activities: activities.map(activityListItem),
     readiness: readinessSummary(facts.readiness),
     load: {
@@ -65,7 +95,7 @@ async function history(data: GarminData, range: DateRange) {
 }
 
 async function patterns(data: GarminData, goals: GoalStore) {
-  const date = localToday();
+  const { date } = await currentDay(data);
   const report = await patternsReport(data, date);
   const { method, ...running_performance } = await runningReport(data, goals, date);
   return { ...report, running_performance };
@@ -91,8 +121,17 @@ export function createPrivateApi(data: GarminData, goals: GoalStore): Express {
       res.status(400).json({ error: z.prettifyError(query.error) });
       return;
     }
-    const end = localToday();
-    return answer(req, res, () => history(data, { start: addDays(end, 1 - query.data.days), end }));
+    const { days } = query.data;
+    return answer(req, res, async () => {
+      const { date } = await currentDay(data);
+      return history(data, { start: addDays(date, 1 - days), end: date });
+    });
   });
+  app.post("/refresh", (req, res) =>
+    answer(req, res, () => {
+      const today = localToday();
+      return data.refresh({ start: addDays(today, -1), end: today });
+    }),
+  );
   return app;
 }
