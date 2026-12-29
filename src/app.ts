@@ -5,10 +5,10 @@ import {
 } from "@modelcontextprotocol/express";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { InvalidClientError, mcpAuthRouter } from "@modelcontextprotocol/server-legacy/auth";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { CONSENT_PATH } from "./auth/consent-page.js";
 import { BROWSER_COOKIE, type GithubOAuthProvider } from "./auth/github-provider.js";
+import { oauthRoutes } from "./auth/routes.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import type { GoalStore } from "./goals.js";
@@ -127,18 +127,6 @@ async function handleGithubCallback(provider: GithubOAuthProvider, req: Request,
   res.redirect(302, redirect.href);
 }
 
-function requireClientSecret(provider: GithubOAuthProvider) {
-  return (req: Request, res: Response, next: NextFunction): void => {
-    const clientId = field(req.body, "client_id");
-    const secret = field(req.body, "client_secret");
-    if (typeof clientId === "string" && !provider.acceptsClientSecret(clientId, typeof secret === "string" ? secret : undefined)) {
-      res.status(400).json(new InvalidClientError("Invalid client_secret").toResponseObject());
-      return;
-    }
-    next();
-  };
-}
-
 export function createApp(
   config: ServerConfig,
   data: GarminData,
@@ -158,16 +146,7 @@ export function createApp(
   app.get("/healthz", (_req, res) => {
     res.json({ ok: true });
   });
-  app.post(["/token", "/revoke"], express.urlencoded({ extended: false }), requireClientSecret(provider));
-  app.use(
-    mcpAuthRouter({
-      provider,
-      issuerUrl: provider.issuerUrl,
-      resourceServerUrl: mcpUrl,
-      resourceName: "Garmin (personal)",
-      clientRegistrationOptions: { clientSecretExpirySeconds: 0 },
-    }),
-  );
+  app.use(oauthRoutes(provider, mcpUrl));
   app.post(CONSENT_PATH, express.urlencoded({ extended: false }), (req, res, next) => {
     handleConsent(provider, req, res).catch(next);
   });
