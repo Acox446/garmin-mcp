@@ -4,6 +4,7 @@ import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import {
+  followedWorkoutReport,
   patternsReport,
   readinessReport,
   readinessSummary,
@@ -198,13 +199,13 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get activity",
       description:
-        "Call when the user asks about one workout in detail. Returns its list_activities fields plus time per HR zone; moving (foot and cycling) and elapsed time; strength sets and reps; training effect label, and the RPE (1-10) and feel entered in Garmin Connect; power; cycling speed (km/h); for running, walking and hiking grade-adjusted pace, running dynamics and Garmin's fastest 1k to marathon within it; elevation; Body Battery change; sweat loss; event type (race or not); set_personal_record (which record is not known); Garmin's splits. For laps, use get_activity_laps.",
+        "Call when the user asks about one workout in detail. Returns its list_activities fields plus time per HR zone; moving (foot and cycling) and elapsed time; strength sets and reps; training effect label, and the RPE (1-10) and feel entered in Garmin Connect; power; cycling speed (km/h); for running, walking and hiking grade-adjusted pace, running dynamics and Garmin's fastest 1k to marathon within it; elevation; Body Battery change; sweat loss; event type (race or not); set_personal_record (which record is not known); Garmin's splits; followed_workout: null, or for a structured workout followed on the watch its name, Garmin's compliance score (0-100) and per step the planned length, target and reps against each rep done, with result on_target, faster, slower, above or below. For laps, use get_activity_laps.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
     async ({ id }) => {
       const { summary, detail } = await data.activity(id);
-      return json(activityView(summary, detail));
+      return json({ ...activityView(summary, detail), followed_workout: await followedWorkoutReport(data, detail) });
     },
   );
 
@@ -213,7 +214,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get activity laps and run analysis",
       description:
-        "Call when the user asks about the laps or intervals of one workout, or how steady a run was. Returns laps (trigger, duration, distance, pace, average and max HR, cadence) and, for running, walking and hiking, analysis: efficiency factor (speed per heartbeat) overall and per half, aerobic decoupling % (under 5% steady, over 10% large; meaningful only for steady efforts of 20+ minutes), heart-rate drift, pace variability % (high means intervals or stops, so ignore decoupling) and best_efforts (fastest seconds per distance in meters, with no rest inside). analysis is null for other sports.",
+        "Call when the user asks about the laps or intervals of one workout, or how steady a run was. Returns laps (trigger, duration, distance, pace, average and max HR, cadence, power, step of the followed workout) and, for running, walking and hiking, analysis: efficiency factor (speed per heartbeat) overall and per half, aerobic decoupling % (under 5% steady, over 10% large; meaningful only for steady efforts of 20+ minutes), heart-rate drift, pace variability % (high means intervals or stops, so ignore decoupling) and best_efforts (fastest seconds per distance in meters, with no rest inside). analysis is null for other sports.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },

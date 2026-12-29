@@ -31,6 +31,8 @@ describe("parseLaps on a real 14-lap run", () => {
       max_hr: 157,
       avg_cadence: 155,
       cadence_unit: "spm",
+      avg_power_w: 312,
+      workout_step: null,
     });
   });
 

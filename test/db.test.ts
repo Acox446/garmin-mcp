@@ -11,6 +11,7 @@ const CLIENT_SECRET_EXPIRY_MIGRATION = 9;
 const SYNC_MARKER_MIGRATION = 10;
 const FILE_ERROR_MIGRATION = 11;
 const HASHED_SECRETS_MIGRATION = 12;
+const WORKOUT_MIGRATION = 13;
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 
 function databasePath(): string {
@@ -31,14 +32,17 @@ function insertClientWithReadableSecret(path: string, client: Record<string, unk
 
 function rewindTo(path: string, version: number): void {
   const db = new Database(path);
+  if (version < WORKOUT_MIGRATION) db.exec("ALTER TABLE activities DROP COLUMN workout");
   if (version < FILE_ERROR_MIGRATION) db.exec("ALTER TABLE activities DROP COLUMN file_error");
-  db.exec(`
-    ALTER TABLE oauth_clients DROP COLUMN secret_hash;
-    ALTER TABLE oauth_clients DROP COLUMN signed_in;
-    ALTER TABLE oauth_clients DROP COLUMN active_at;
-    ALTER TABLE oauth_tokens DROP COLUMN family_id;
-    ALTER TABLE oauth_tokens DROP COLUMN used;
-  `);
+  if (version < HASHED_SECRETS_MIGRATION) {
+    db.exec(`
+      ALTER TABLE oauth_clients DROP COLUMN secret_hash;
+      ALTER TABLE oauth_clients DROP COLUMN signed_in;
+      ALTER TABLE oauth_clients DROP COLUMN active_at;
+      ALTER TABLE oauth_tokens DROP COLUMN family_id;
+      ALTER TABLE oauth_tokens DROP COLUMN used;
+    `);
+  }
   db.close();
   setSchemaVersion(path, version);
 }
@@ -109,6 +113,23 @@ describe("database migrations", () => {
     const syncedThrough = new Store(migrated).state("synced_through");
     migrated.close();
     expect(syncedThrough).toBe("2026-12-07");
+  });
+
+  it("downloads files parsed before workouts were stored again, to find the workouts in them", () => {
+    const path = databasePath();
+    const before = openDatabase(path);
+    const day = { start: "2026-12-06", end: "2026-12-06" };
+    const store = new Store(before);
+    store.replaceActivities(day, [{ activityId: 1, startTimeGMT: "2026-12-06 07:00:00", activityType: { typeKey: "running" } }]);
+    store.setActivityFile(1, { laps: [], analysis: null, workout: null }, Date.now());
+    expect(store.activityIdsToParse(day)).toEqual([]);
+    before.close();
+    rewindTo(path, WORKOUT_MIGRATION - 1);
+
+    const migrated = openDatabase(path);
+    const toParse = new Store(migrated).activityIdsToParse(day);
+    migrated.close();
+    expect(toParse).toEqual([1]);
   });
 
   it("refuses a database written by a newer build instead of lowering its schema version", () => {

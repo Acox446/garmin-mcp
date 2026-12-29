@@ -67,7 +67,7 @@ export type SummarizedActivity = z.infer<typeof summarizedActivitySchema>;
 export const activityDetailSchema = z.looseObject({
   activityId: z.number(),
   activityTypeDTO: z.looseObject({ typeKey: z.string() }),
-  summaryDTO: z.looseObject({ startTimeGMT: z.string(), directWorkoutRpe: num, directWorkoutFeel: num }),
+  summaryDTO: z.looseObject({ startTimeGMT: z.string(), directWorkoutRpe: num, directWorkoutFeel: num, directWorkoutComplianceScore: num }),
   splitSummaries: z.array(z.looseObject({})).nullish(),
 });
 export type ActivityDetail = z.infer<typeof activityDetailSchema>;

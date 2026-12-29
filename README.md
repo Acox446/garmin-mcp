@@ -20,7 +20,7 @@ Ask Claude things like:
 
 ## Features
 
-**Your data, cleaned up for an LLM.** Activities with HR zones, training effect, RPE, running dynamics and power; per-lap splits decoded from the original FIT files; sleep stages and scores; nightly HRV with Garmin's baseline; resting HR, stress, Body Battery and steps; VO2 max; HR zones; a weekly report.
+**Your data, cleaned up for an LLM.** Activities with HR zones, training effect, RPE, running dynamics and power; per-lap splits decoded from the original FIT files; workouts followed on the watch, with every rep against its target; sleep stages and scores; nightly HRV with Garmin's baseline; resting HR, stress, Body Battery and steps; VO2 max; HR zones; a weekly report.
 
 **Analysis computed on the server.** Every result states its method and says when there is not enough history yet, instead of guessing.
 
@@ -67,6 +67,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
+- **Kept:** the name of a workout followed on the watch, as you or its author titled it.
 - **Read-only to Garmin:** the server only writes to its own database, for OAuth state and race goals.
 - **Not exposed:** the server listens on `127.0.0.1` only, and the tunnel is the single way in.
 - **Sign-in:** tokens and client secrets are stored only as hashes. A refresh token presented a second time ends that whole sign-in, so Claude has to be connected again. Clients that never completed a sign-in are deleted a day after they last asked for consent.
@@ -91,8 +92,8 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | Tool | Returns |
 | --- | --- |
 | `list_activities(start_date?, end_date?)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
-| `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries |
-| `get_activity_laps(id)` | Per lap from the FIT file: trigger, duration, distance, pace, avg/max HR, cadence. Also a run analysis: efficiency, aerobic decoupling, HR drift, pace variability, rest-free best efforts. |
+| `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries. For a structured workout followed on the watch also `followed_workout`: its name, Garmin's compliance score, and per step the planned length, target and reps against what each rep was (`on_target`, `faster`, `slower`, `above`, `below`) |
+| `get_activity_laps(id)` | Per lap from the FIT file: trigger, duration, distance, pace, avg/max HR, cadence, power and the step of the followed workout. Also a run analysis: efficiency, aerobic decoupling, HR drift, pace variability, rest-free best efforts. |
 | `get_sleep(start_date?, end_date?, detail?)` | Per night: total, deep, light, REM, awake, score, start/end, Garmin's sleep need; in full also the score factors, breathing rate, sleep stress, average HR, awakenings and naps |
 | `get_hrv(start_date?, end_date?)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night mean (log scale, at least 3 nights, computed like the one `get_readiness` compares with the baseline) |
 | `get_daily_summary(start_date?, end_date?, detail?)` | Resting HR, stress, Body Battery, steps, intensity minutes, calories; in full also minutes per stress band, Body Battery charge/drain events and breathing rate |
@@ -164,7 +165,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | --- | --- |
 | `/activitylist-service/activities/search/activities` | Activity lists |
 | `/activity-service/activity/{id}` | Activity detail |
-| `/download-service/files/activity/{id}` | Original FIT file (laps, run analysis) |
+| `/download-service/files/activity/{id}` | Original FIT file (laps, run analysis, the followed workout) |
 | `/sleep-service/sleep/dailySleepSummariesByDate` | Sleep |
 | `/hrv-service/hrv/daily/{start}/{end}` | HRV |
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
@@ -281,7 +282,8 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/auth/` | OAuth 2.1 authorization server: its endpoints and rate limits, dynamic client registration (Claude and loopback redirect URIs only), consent page bound to the browser, PKCE, rotating refresh tokens, GitHub sign-in restricted to one user ID |
 | `src/garmin/` | Personal API client and response schemas (zod); ranges are split into 28-day chunks |
 | `src/store.ts`, `src/data.ts`, `src/db.ts` | SQLite cache, freshness rules and migrations |
-| `src/fit.ts` | FIT decoding: laps, run analysis, rest-free best efforts |
+| `src/fit.ts`, `src/fit-workout.ts` | FIT decoding: laps, run analysis, rest-free best efforts, the followed workout's steps with targets in bpm, watts and pace |
+| `src/workout.ts` | Planned steps against the laps run |
 | `src/register.ts` | The list of tools and the instructions sent to Claude |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | Data, analysis and goal tools and the JSON they return |
 | `src/overview.ts` | `get_today` and `get_athlete_context` |

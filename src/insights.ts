@@ -9,11 +9,12 @@ import {
 import { PATTERN_WINDOW_DAYS, patterns } from "./analytics/patterns.js";
 import { mean, present } from "./analytics/stats.js";
 import type { GarminData } from "./data.js";
-import type { RunAnalysis } from "./fit.js";
-import type { SummarizedActivity } from "./garmin/schemas.js";
+import type { ParsedActivityFile, RunAnalysis } from "./fit.js";
+import type { ActivityDetail, SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import { restingHr } from "./metrics.js";
+import { workoutComparison } from "./workout.js";
 
 const LOOKBACK_DAYS = 180;
 
@@ -96,13 +97,28 @@ function plural(count: number, one: string, many: string): string {
 
 export const UNREADABLE = "unreadable";
 
-export async function readableAnalysis(data: GarminData, id: number): Promise<RunAnalysis | null | typeof UNREADABLE> {
+async function readableFile(data: GarminData, id: number): Promise<ParsedActivityFile | typeof UNREADABLE> {
   try {
-    return (await data.activityFile(id)).analysis;
+    return await data.activityFile(id);
   } catch (error) {
     console.error(`${new Date().toISOString()} Activity file ${String(id)} could not be read:`, error);
     return UNREADABLE;
   }
+}
+
+export async function readableAnalysis(data: GarminData, id: number): Promise<RunAnalysis | null | typeof UNREADABLE> {
+  const file = await readableFile(data, id);
+  return file === UNREADABLE ? UNREADABLE : file.analysis;
+}
+
+export async function followedWorkoutReport(data: GarminData, { activityId, summaryDTO }: ActivityDetail) {
+  const compliance_score = summaryDTO.directWorkoutComplianceScore ?? null;
+  if (compliance_score === null) return null;
+  const file = await readableFile(data, activityId);
+  if (file === UNREADABLE) return { compliance_score, note: "The activity file could not be read, so the workout's steps are missing." };
+  if (file.workout === null) return { compliance_score, note: "The activity file holds no single workout to compare with." };
+  const { name, steps } = file.workout;
+  return { name, compliance_score, ...workoutComparison(steps, file.laps) };
 }
 
 async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {
