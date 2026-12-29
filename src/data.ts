@@ -9,7 +9,7 @@ import {
 } from "./dates.js";
 import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
 import type { GarminClient } from "./garmin/client.js";
-import type { ActivityDetail, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
+import type { ActivityDetail, DailySummary, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
   REUSE_FETCH_MS,
   type DailyKind,
@@ -27,6 +27,11 @@ function unreadableFile(id: number, reason: string): Error {
   return new Error(
     `Garmin's file for activity ${String(id)} cannot be read (${reason}), so its laps and run analysis are not available. This server will not download it again.`,
   );
+}
+
+export function uploadedThrough(summary: DailySummary | undefined): string | null {
+  const end = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
+  return end ? localDateTime(parseGarminGmt(end)) : null;
 }
 
 function clampToToday(range: DateRange): DateRange | null {
@@ -131,8 +136,7 @@ export class GarminData {
   async watchDataThrough(force = false): Promise<string | null> {
     const today = localToday();
     const [summary] = await this.daily("daily_summary", { start: today, end: today }, force);
-    const uploadedThrough = summary?.includesWellnessData ? summary.wellnessChronology?.endTimestampGmt : undefined;
-    return uploadedThrough ? localDateTime(parseGarminGmt(uploadedThrough)) : null;
+    return uploadedThrough(summary);
   }
 
   heartRateZones(): Promise<HeartRateZones[]> {
