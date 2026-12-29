@@ -25,6 +25,7 @@ const provider = new GithubOAuthProvider({
   issuerUrl: new URL(config.publicUrl.origin),
   store: new OAuthStore(db),
   github,
+  fetchDocument: fetch,
   allowedGithubUserId: config.allowedGithubUserId,
   resourceUrl: new URL(MCP_PATH, config.publicUrl),
 });
