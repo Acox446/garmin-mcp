@@ -6,7 +6,7 @@ This is a personal project that I run for myself, shared in case it is useful to
 
 - Keep to Garmin's official Personal API. Endpoints from unofficial clients or scraped web APIs will not be accepted.
 - Never write to Garmin. The server is read-only there by design.
-- Keep location, names and photos out of every response.
+- Keep location, names and photos out of every response. The title of a workout is the one exception.
 - Run the checks:
 
   ```sh

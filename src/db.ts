@@ -132,6 +132,10 @@ const MIGRATIONS = [
   DROP TABLE oauth_tokens;
   ALTER TABLE oauth_tokens_with_family RENAME TO oauth_tokens;
   `,
+  `
+  ALTER TABLE activities ADD COLUMN workout TEXT;
+  UPDATE activities SET file_parsed_at = NULL;
+  `,
 ];
 
 export function sha256Hex(value: string): string {

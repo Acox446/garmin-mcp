@@ -12,6 +12,7 @@ import {
   type ActivityDetail,
   type SummarizedActivity,
 } from "./garmin/schemas.js";
+import type { Workout } from "./workout.js";
 
 export const DAILY_SCHEMAS = {
   sleep: dailySleepSchema,
@@ -59,6 +60,7 @@ type ActivityRow = {
   summary: string;
   laps: string | null;
   analysis: string | null;
+  workout: string | null;
   file_parsed_at: number | null;
   file_error: string | null;
 };
@@ -96,16 +98,20 @@ export class Store {
   activity(id: number): StoredActivity | undefined {
     const row = this.db
       .prepare<[number], ActivityRow>(
-        "SELECT summary, laps, analysis, file_parsed_at, file_error FROM activities WHERE id = ?",
+        "SELECT summary, laps, analysis, workout, file_parsed_at, file_error FROM activities WHERE id = ?",
       )
       .get(id);
     if (row === undefined) return undefined;
     return {
       summary: summarizedActivitySchema.parse(JSON.parse(row.summary)),
       file:
-        row.file_parsed_at === null || row.laps === null || row.analysis === null
+        row.file_parsed_at === null || row.laps === null || row.analysis === null || row.workout === null
           ? null
-          : { laps: JSON.parse(row.laps) as Lap[], analysis: JSON.parse(row.analysis) as RunAnalysis | null },
+          : {
+              laps: JSON.parse(row.laps) as Lap[],
+              analysis: JSON.parse(row.analysis) as RunAnalysis | null,
+              workout: JSON.parse(row.workout) as Workout | null,
+            },
       fileError: row.file_error,
     };
   }
@@ -139,8 +145,8 @@ export class Store {
 
   setActivityFile(id: number, file: ParsedActivityFile, parsedAt: number): void {
     this.db
-      .prepare("UPDATE activities SET laps = ?, analysis = ?, file_parsed_at = ?, file_error = NULL WHERE id = ?")
-      .run(JSON.stringify(file.laps), JSON.stringify(file.analysis), parsedAt, id);
+      .prepare("UPDATE activities SET laps = ?, analysis = ?, workout = ?, file_parsed_at = ?, file_error = NULL WHERE id = ?")
+      .run(JSON.stringify(file.laps), JSON.stringify(file.analysis), JSON.stringify(file.workout), parsedAt, id);
   }
 
   setActivityFileError(id: number, error: string): void {

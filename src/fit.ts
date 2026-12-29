@@ -1,6 +1,8 @@
 import { Decoder, Stream, type LapMesg, type RecordMesg } from "@garmin/fitsdk";
 import { unzipSync } from "fflate";
+import { followedWorkout, type FollowedWorkout } from "./fit-workout.js";
 import { formatPace, paceSecondsPerKm, round } from "./units.js";
+import type { Workout } from "./workout.js";
 
 const STEP_SPORTS = new Set(["running", "walking", "hiking"]);
 const MIN_MOVING_SPEED = 0.5;
@@ -29,6 +31,8 @@ export type Lap = {
   max_hr: number | null;
   avg_cadence: number | null;
   cadence_unit: "spm" | "rpm";
+  avg_power_w: number | null;
+  workout_step: number | null;
 };
 
 export function fitFromZip(zip: Uint8Array): Uint8Array {
@@ -58,11 +62,14 @@ function decode(fit: Uint8Array) {
 type FitMessages = ReturnType<typeof decode>;
 
 export function parseLaps(fit: Uint8Array): Lap[] {
-  return lapsFrom(decode(fit));
+  return lapsFrom(decode(fit), null);
 }
 
-function lapsFrom(messages: FitMessages): Lap[] {
+function isStepSport(messages: FitMessages): boolean {
+  return STEP_SPORTS.has(String(messages.sessionMesgs?.[0]?.sport));
+}
 
+function lapsFrom(messages: FitMessages, followed: FollowedWorkout | null): Lap[] {
   return (messages.lapMesgs ?? []).map((lap, position) => {
     const stepSport = STEP_SPORTS.has(String(lap.sport ?? messages.sessionMesgs?.[0]?.sport));
     const pace = stepSport ? paceSecondsPerKm(lap.enhancedAvgSpeed ?? lap.avgSpeed) : null;
@@ -77,11 +84,13 @@ function lapsFrom(messages: FitMessages): Lap[] {
       max_hr: lap.maxHeartRate ?? null,
       avg_cadence: lapCadence(lap, stepSport),
       cadence_unit: stepSport ? "spm" : "rpm",
+      avg_power_w: lap.avgPower ?? null,
+      workout_step: followed?.stepNumbers.get(lap.wktStepIndex) ?? null,
     };
   });
 }
 
-export type ParsedActivityFile = { laps: Lap[]; analysis: RunAnalysis | null };
+export type ParsedActivityFile = { laps: Lap[]; analysis: RunAnalysis | null; workout: Workout | null };
 
 export class UnreadableActivityFile extends Error {}
 
@@ -95,7 +104,8 @@ function messagesFromZip(zip: Uint8Array): FitMessages {
 
 export function parseActivityFile(zip: Uint8Array): ParsedActivityFile {
   const messages = messagesFromZip(zip);
-  return { laps: lapsFrom(messages), analysis: analysisFrom(messages) };
+  const followed = followedWorkout(messages, isStepSport(messages));
+  return { laps: lapsFrom(messages, followed), analysis: analysisFrom(messages), workout: followed?.workout ?? null };
 }
 
 export type RunAnalysis = {
@@ -223,7 +233,7 @@ export function analyseRun(fit: Uint8Array): RunAnalysis | null {
 }
 
 function analysisFrom(messages: FitMessages): RunAnalysis | null {
-  if (!STEP_SPORTS.has(String(messages.sessionMesgs?.[0]?.sport))) return null;
+  if (!isStepSport(messages)) return null;
   const records = timedRecords(messages.recordMesgs ?? []);
   const segments = movingSegments(records);
   const efforts = bestEfforts(records);
