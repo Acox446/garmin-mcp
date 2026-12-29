@@ -13,6 +13,7 @@ import type {
 } from "./garmin/schemas.js";
 import { raceGoalView, type GoalStore, type RaceGoal } from "./goals.js";
 import { readinessReport, restingHrAverage, runningReport, trainingLoadReport } from "./insights.js";
+import { outcomesBetween, planOutcomeView, type PlanOutcome, type PlanStore } from "./plans.js";
 import { keyExpiryWarnings, readKeyExpiry, type KeyExpiry } from "./status.js";
 import { json, READ_ONLY } from "./tools.js";
 import { mapPresent, round } from "./units.js";
@@ -40,6 +41,7 @@ type TodayData = {
   readiness: ReadinessReport;
   load: TrainingLoadReport;
   activities: SummarizedActivity[];
+  plans: PlanOutcome[];
   goals: RaceGoal[];
   keyExpiry: KeyExpiry;
 };
@@ -79,7 +81,7 @@ function loadToday({
   return { fitness_ctl, fatigue_atl, form_tsb, ramp_7d, acute_chronic_ratio, load_spike, load_7d };
 }
 
-export function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals, keyExpiry }: TodayData) {
+export function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, plans, goals, keyExpiry }: TodayData) {
   return {
     date: today,
     watch_data_through: watchDataThrough,
@@ -89,6 +91,7 @@ export function todayAnswer({ today, watchDataThrough, night, hrv, summary, read
     readiness: readinessToday(readiness),
     load: loadToday(load),
     recent_activities: activities.map(activityListItem),
+    planned_today: plans.map(planOutcomeView),
     next_race: upcomingRaceGoals(goals, today)[0] ?? null,
     notes: uniqueNotes(
       keyExpiry.state === "recorded" ? keyExpiryWarnings(keyExpiry.date, today) : [],
@@ -98,7 +101,7 @@ export function todayAnswer({ today, watchDataThrough, night, hrv, summary, read
   };
 }
 
-export async function fetchToday(data: GarminData, goals: GoalStore, today: string): Promise<TodayData> {
+export async function fetchToday(data: GarminData, goals: GoalStore, planStore: PlanStore, today: string): Promise<TodayData> {
   const readiness = await readinessReport(data, today);
   const load = await trainingLoadReport(data, today);
   const todayOnly = { start: today, end: today };
@@ -109,7 +112,8 @@ export async function fetchToday(data: GarminData, goals: GoalStore, today: stri
     data.daily("daily_summary", todayOnly),
     data.activities({ start: addDays(today, -1), end: today }),
   ]);
-  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals: goals.all(), keyExpiry: readKeyExpiry() };
+  const plans = await outcomesBetween(data, planStore, todayOnly, today);
+  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, plans, goals: goals.all(), keyExpiry: readKeyExpiry() };
 }
 
 const VO2MAX_DAYS = 90;
@@ -214,16 +218,16 @@ async function fetchAthleteContext(data: GarminData, goals: GoalStore, today: st
   return { today, load, zones, restingHr, vo2max, fitnessAge, running, activities, goals: goals.all() };
 }
 
-export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore): void {
+export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore, plans: PlanStore): void {
   server.registerTool(
     "get_today",
     {
       title: "Get today",
       description:
-        "Call first when the user asks how they are today or whether to train hard today. Returns watch_data_through; last night's sleep and HRV (7-night mean, Garmin baseline); today's daily summary; the readiness verdict with flags, illness watch and 7-day sleep debt; training load (fitness, fatigue, form, ramp, acute:chronic ratio, load spike, 7-day load); yesterday's and today's activities; the next race goal; notes, including a warning from 30 days before the Garmin key expires. A part is null until the watch has synced it. For more on one part: get_readiness, get_sleep, get_activity.",
+        "Call first when the user asks how they are today or whether to train hard today. Returns watch_data_through; last night's sleep and HRV (7-night mean, Garmin baseline); today's daily summary; the readiness verdict with flags, illness watch and 7-day sleep debt; training load (fitness, fatigue, form, ramp, acute:chronic ratio, load spike, 7-day load); yesterday's and today's activities; planned_today, the workouts planned for today and whether they are done; the next race goal; notes, including a warning from 30 days before the Garmin key expires. A part is null until the watch has synced it. For more on one part: get_readiness, get_sleep, get_activity.",
       annotations: READ_ONLY,
     },
-    async () => json(todayAnswer(await fetchToday(data, goals, localToday()))),
+    async () => json(todayAnswer(await fetchToday(data, goals, plans, localToday()))),
   );
 
   server.registerTool(

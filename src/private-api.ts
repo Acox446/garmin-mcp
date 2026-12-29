@@ -10,6 +10,7 @@ import { GarminTemporarilyUnavailable } from "./garmin/client.js";
 import type { GoalStore } from "./goals.js";
 import { dailyLoadReport, patternsReport, readinessSummary, runningReport, trainingLoadSummary } from "./insights.js";
 import { fetchToday, todayAnswer } from "./overview.js";
+import type { PlanStore } from "./plans.js";
 import { mapPresent } from "./units.js";
 import { activityListItem, dailySummaryBriefView, sleepBriefView } from "./views.js";
 
@@ -53,9 +54,9 @@ async function previousWeekLoads(data: GarminData, lastDay: string): Promise<num
   );
 }
 
-async function today(data: GarminData, goals: GoalStore) {
+async function today(data: GarminData, goals: GoalStore, plans: PlanStore) {
   const { date, endsAt } = await currentDay(data);
-  const facts = await fetchToday(data, goals, date);
+  const facts = await fetchToday(data, goals, plans, date);
   const lastDay = facts.load.last_14_days.at(-1)?.date;
   const { recent_activities, day, ...answer } = todayAnswer(facts);
   const watch = await watchSince(data, date);
@@ -111,9 +112,9 @@ async function answer(req: Request, res: Response, read: () => Promise<unknown>)
   }
 }
 
-export function createPrivateApi(data: GarminData, goals: GoalStore): Express {
+export function createPrivateApi(data: GarminData, goals: GoalStore, plans: PlanStore): Express {
   const app = createMcpExpressApp({ host: "127.0.0.1" });
-  app.get("/today", (req, res) => answer(req, res, () => today(data, goals)));
+  app.get("/today", (req, res) => answer(req, res, () => today(data, goals, plans)));
   app.get("/patterns", (req, res) => answer(req, res, () => patterns(data, goals)));
   app.get("/history", (req, res) => {
     const query = historyQuery.safeParse(req.query);

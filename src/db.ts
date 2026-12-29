@@ -136,6 +136,18 @@ const MIGRATIONS = [
   ALTER TABLE activities ADD COLUMN workout TEXT;
   UPDATE activities SET file_parsed_at = NULL;
   `,
+  `
+  CREATE TABLE planned_workouts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    sport TEXT NOT NULL,
+    title TEXT NOT NULL,
+    note TEXT,
+    steps TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX planned_workouts_by_date ON planned_workouts (date);
+  `,
 ];
 
 export function sha256Hex(value: string): string {

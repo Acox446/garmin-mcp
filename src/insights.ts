@@ -14,7 +14,7 @@ import type { ActivityDetail, SummarizedActivity } from "./garmin/schemas.js";
 import type { GoalStore } from "./goals.js";
 import { addDays, eachDate, localDateOfGarminGmt, localToday, within, type DateRange } from "./dates.js";
 import { restingHr } from "./metrics.js";
-import { workoutComparison } from "./workout.js";
+import { effortsByStep, workoutComparison } from "./workout.js";
 
 const LOOKBACK_DAYS = 180;
 
@@ -97,7 +97,7 @@ function plural(count: number, one: string, many: string): string {
 
 export const UNREADABLE = "unreadable";
 
-async function readableFile(data: GarminData, id: number): Promise<ParsedActivityFile | typeof UNREADABLE> {
+export async function readableFile(data: GarminData, id: number): Promise<ParsedActivityFile | typeof UNREADABLE> {
   try {
     return await data.activityFile(id);
   } catch (error) {
@@ -121,7 +121,7 @@ export async function followedWorkoutReport(data: GarminData, { activityId, summ
   if (file.laps.every((lap) => lap.workout_step === null)) {
     return { name, compliance_score, note: "The activity's laps do not say which step they belong to, so the steps cannot be compared." };
   }
-  return { name, compliance_score, ...workoutComparison(steps, file.laps) };
+  return { name, compliance_score, ...workoutComparison(steps, file.laps, effortsByStep(file.laps, steps)) };
 }
 
 async function runAnalyses(data: GarminData, runs: SummarizedActivity[]) {

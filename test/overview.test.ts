@@ -174,6 +174,7 @@ describe("get_today", () => {
       "readiness",
       "load",
       "recent_activities",
+      "planned_today",
       "next_race",
       "notes",
     ]);
@@ -251,6 +252,7 @@ describe("get_today", () => {
         load_7d: 0,
       },
       recent_activities: [],
+      planned_today: [],
       next_race: null,
       notes: [
         "Personal baselines need at least 14 days of data before the last 7; there are 0, so comparisons and most flags are not available yet.",

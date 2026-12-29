@@ -8,22 +8,23 @@ type TargetRange = { unit: TargetUnit; low: number; high: number };
 export type StepTarget = TargetRange | { unit: "other"; name: string };
 export type StepLength = { unit: "s" | "m"; value: number } | { unit: "other"; name: string };
 export type WorkoutStep = { type: string; length: StepLength; target: StepTarget | null; reps: number | null; repeatedAlone: boolean };
+export type ComparedStep = Omit<WorkoutStep, "repeatedAlone">;
 export type Workout = { name: string | null; steps: WorkoutStep[] };
 
-type Effort = { step: number; laps: Lap[] };
+export type Effort = { step: number; laps: Lap[] };
 
 const COMPLETE_WITHIN = 1;
 
-function total(laps: Lap[], field: "duration_s" | "distance_m"): number {
+export function sumOfLaps(laps: Lap[], field: "duration_s" | "distance_m"): number {
   return sum(laps.map((lap) => lap[field] ?? 0));
 }
 
 function isComplete(laps: Lap[], length: StepLength): boolean {
   if (length.unit === "other") return false;
-  return total(laps, length.unit === "s" ? "duration_s" : "distance_m") >= length.value - COMPLETE_WITHIN;
+  return sumOfLaps(laps, length.unit === "s" ? "duration_s" : "distance_m") >= length.value - COMPLETE_WITHIN;
 }
 
-function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
+export function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
   const efforts: Effort[] = [];
   let current: Effort | undefined;
   for (const lap of laps) {
@@ -59,8 +60,8 @@ function averagePace(laps: Lap[], speed: number | null): number | null {
 }
 
 function measure(laps: Lap[]) {
-  const seconds = total(laps, "duration_s");
-  const meters = total(laps, "distance_m");
+  const seconds = sumOfLaps(laps, "duration_s");
+  const meters = sumOfLaps(laps, "distance_m");
   const speed = seconds === 0 ? null : meters / seconds;
   const onFoot = laps.some((lap) => lap.avg_pace_s_per_km !== null);
   return {
@@ -97,7 +98,7 @@ function effortView({ laps }: Effort, target: StepTarget | null) {
   };
 }
 
-function lengthText(length: StepLength): string | null {
+export function lengthText(length: StepLength): string | null {
   if (length.unit === "other") return length.name;
   if (length.unit === "s") return formatDuration(length.value);
   return length.value < 1000 ? `${String(length.value)} m` : `${String(round(length.value / 1000, 3))} km`;
@@ -105,14 +106,13 @@ function lengthText(length: StepLength): string | null {
 
 const UNIT_LABELS = { km_h: "km/h", bpm: "bpm", w: "W" };
 
-function targetText(target: StepTarget): string {
+export function targetText(target: StepTarget): string {
   if (target.unit === "other") return target.name;
   if (target.unit === "s_per_km") return `${String(formatPace(target.low))} to ${String(formatPace(target.high))}`;
   return `${String(target.low)} to ${String(target.high)} ${UNIT_LABELS[target.unit]}`;
 }
 
-export function workoutComparison(steps: WorkoutStep[], laps: Lap[]) {
-  const efforts = effortsByStep(laps, steps);
+export function workoutComparison(steps: ComparedStep[], laps: Lap[], efforts: Effort[]) {
   const lapsInSteps = new Set(efforts.flatMap((effort) => effort.laps));
   return {
     steps: steps.map((step, index) => {

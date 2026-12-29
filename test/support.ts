@@ -5,6 +5,7 @@ import { GarminData } from "../src/data.js";
 import { openDatabase, type Db } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
+import { PlanStore } from "../src/plans.js";
 import { registerAllTools, SERVER_INSTRUCTIONS } from "../src/register.js";
 import { Store } from "../src/store.js";
 
@@ -26,7 +27,7 @@ export function garminData(db = openDatabase(":memory:")): GarminData {
 
 export async function connect(db = openDatabase(":memory:")): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" }, { instructions: SERVER_INSTRUCTIONS });
-  registerAllTools(server, { data: garminData(db), goals: new GoalStore(db), chartsHtml: CHART_HTML });
+  registerAllTools(server, { data: garminData(db), goals: new GoalStore(db), plans: new PlanStore(db), chartsHtml: CHART_HTML });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "1" });

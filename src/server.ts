@@ -9,6 +9,7 @@ import { openDatabase } from "./db.js";
 import { GarminClient } from "./garmin/client.js";
 import { GoalStore } from "./goals.js";
 import { readKeychainSecret } from "./keychain.js";
+import { PlanStore } from "./plans.js";
 import { createPrivateApi } from "./private-api.js";
 import { Store } from "./store.js";
 
@@ -16,6 +17,7 @@ const config = serverConfig();
 const db = openDatabase(databasePath());
 const data = new GarminData(new Store(db), new GarminClient(() => readKeychainSecret("garmin-api-key")));
 const goals = new GoalStore(db);
+const plans = new PlanStore(db);
 const github = new GithubOAuth(
   await readKeychainSecret("github-client-id"),
   await readKeychainSecret("github-client-secret"),
@@ -31,13 +33,13 @@ const provider = new GithubOAuthProvider({
 
 const chartsHtml = readFileSync(new URL("./ui/charts.html", import.meta.url), "utf8");
 
-createApp(config, data, goals, provider, chartsHtml).listen(config.port, "127.0.0.1", () => {
+createApp(config, data, goals, plans, provider, chartsHtml).listen(config.port, "127.0.0.1", () => {
   console.log(`${new Date().toISOString()} Garmin MCP listening on http://127.0.0.1:${String(config.port)}`);
 });
 
 const apiPort = privateApiPort();
 if (apiPort !== undefined) {
-  createPrivateApi(data, goals).listen(apiPort, "127.0.0.1", (error) => {
+  createPrivateApi(data, goals, plans).listen(apiPort, "127.0.0.1", (error) => {
     if (error !== undefined) {
       console.error(`${new Date().toISOString()} Private API could not start:`, error);
       return;
