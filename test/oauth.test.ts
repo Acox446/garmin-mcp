@@ -432,6 +432,13 @@ describe("client ID metadata documents", () => {
     await expectRefused(await authorize(CLAUDE_CODE.client_id, CLAUDE_CALLBACK), "invalid_request");
   });
 
+  it("still work when they list a redirect URI this server does not allow, which stays refused", async () => {
+    const unknown = "https://attacker.example/callback";
+    serve(JSON.stringify({ ...CLAUDE, redirect_uris: [CLAUDE_CALLBACK, unknown] }));
+    expect((await authorize(CLAUDE.client_id)).status).toBe(200);
+    await expectRefused(await authorize(CLAUDE.client_id, unknown), "invalid_request");
+  });
+
   it("are read again at each sign-in, so a change at Claude applies at once", async () => {
     serve(JSON.stringify(CLAUDE));
     expect((await authorize(CLAUDE.client_id)).status).toBe(200);
@@ -489,7 +496,6 @@ describe("client ID metadata documents", () => {
     ["has no redirect_uris", { redirect_uris: undefined }],
     ["has an empty list of redirect_uris", { redirect_uris: [] }],
     ["lists a redirect URI that is not a URL", { redirect_uris: [CLAUDE_CALLBACK, "callback"] }],
-    ["lists a redirect URI outside Claude and loopback", { redirect_uris: [CLAUDE_CALLBACK, "https://attacker.example/callback"] }],
     ["asks for client authentication", { token_endpoint_auth_method: "private_key_jwt" }],
   ])("are refused when the document %s", async (_, change) => {
     serve(JSON.stringify({ ...CLAUDE, ...change }));

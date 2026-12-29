@@ -9,7 +9,10 @@ const CLAUDE_DOCUMENT_URL = /^https:\/\/claude\.ai\/[^?#]+$/;
 
 const documentSchema = z.object({
   client_name: z.string(),
-  redirect_uris: z.array(z.url({ abort: true }).refine(isAllowedRedirectUri, "not allowed")).min(1),
+  redirect_uris: z
+    .array(z.url())
+    .min(1)
+    .transform((uris) => uris.filter(isAllowedRedirectUri)),
   token_endpoint_auth_method: z.literal("none"),
 });
 type ClientMetadataDocument = z.infer<typeof documentSchema> & { client_id: string };
