@@ -13,15 +13,15 @@ export type Workout = { name: string | null; steps: WorkoutStep[] };
 
 export type Effort = { step: number; laps: Lap[] };
 
-const COMPLETE_WITHIN = 1;
+const LONGEST_REP_SHARE = 1.01;
 
 export function sumOfLaps(laps: Lap[], field: "duration_s" | "distance_m"): number {
   return sum(laps.map((lap) => lap[field] ?? 0));
 }
 
-function isComplete(laps: Lap[], length: StepLength): boolean {
+function isLongerThanOneRep(laps: Lap[], length: StepLength): boolean {
   if (length.unit === "other") return false;
-  return sumOfLaps(laps, length.unit === "s" ? "duration_s" : "distance_m") >= length.value - COMPLETE_WITHIN;
+  return sumOfLaps(laps, length.unit === "s" ? "duration_s" : "distance_m") > length.value * LONGEST_REP_SHARE;
 }
 
 export function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
@@ -34,7 +34,7 @@ export function effortsByStep(laps: Lap[], steps: WorkoutStep[]): Effort[] {
       current = undefined;
       continue;
     }
-    const startsNextRep = current !== undefined && step.repeatedAlone && isComplete(current.laps, step.length);
+    const startsNextRep = current !== undefined && step.repeatedAlone && isLongerThanOneRep([...current.laps, lap], step.length);
     if (current?.step === number && !startsNextRep) {
       current.laps.push(lap);
     } else {

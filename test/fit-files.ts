@@ -48,7 +48,7 @@ export function workoutFile(steps: WorkoutStepMesg[], laps: LapSpec[], sport: No
   const fileId: FileIdMesg = { type: "activity", manufacturer: "garmin", timeCreated: timestamp };
   const workout: WorkoutMesg = { wktName: "Track night", sport, numValidSteps: steps.length };
   const zonesTarget: ZonesTargetMesg = { maxHeartRate: 200, functionalThresholdPower: 300 };
-  const zones: TimeInZoneMesg = { referenceMesg: "session", referenceIndex: 0, hrZoneHighBoundary: [115, 142, 158, 168, 177] };
+  const zones: TimeInZoneMesg = { referenceMesg: "session", referenceIndex: 0, hrZoneHighBoundary: [115, 142, 158, 168, 177], powerZoneHighBoundary: [0, 165, 225, 270, 315, 360] };
   const session: SessionMesg = { sport, timestamp };
   encoder.onMesg(Profile.MesgNum["FILE_ID"] ?? 0, fileId);
   encoder.onMesg(Profile.MesgNum["ZONES_TARGET"] ?? 0, zonesTarget);

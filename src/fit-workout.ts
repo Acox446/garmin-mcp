@@ -32,11 +32,12 @@ function stepLength(step: WorkoutStepMesg): StepLength {
 
 type CustomRange = { low: number; high: number };
 
-function customRange({ customTargetValueLow: low, customTargetValueHigh: high }: WorkoutStepMesg): CustomRange | null {
-  return low && high ? { low, high } : null;
+function customRange({ customTargetValueLow: low = 0, customTargetValueHigh: high }: WorkoutStepMesg): CustomRange | null {
+  return high ? { low, high } : null;
 }
 
-function speedRange({ low, high }: CustomRange, paced: boolean): StepTarget {
+function speedRange({ low, high }: CustomRange, paced: boolean): StepTarget | null {
+  if (low === 0) return null;
   const [slow, fast] = [low / FIT_SPEED_SCALE, high / FIT_SPEED_SCALE];
   if (paced) return { unit: "s_per_km", low: round(1000 / fast), high: round(1000 / slow) };
   return { unit: "km_h", low: round(slow * 3.6, 1), high: round(fast * 3.6, 1) };
@@ -45,24 +46,23 @@ function speedRange({ low, high }: CustomRange, paced: boolean): StepTarget {
 function zoneRange(zone: number, { zoneTops, highest }: Reference): CustomRange | null {
   const low = zoneTops[zone - 1];
   const high = zoneTops[zone] ?? highest;
-  return low && high ? { low, high } : null;
+  return low == null || !high ? null : { low, high };
 }
 
 function absoluteRange({ low, high }: CustomRange, { full, percentLimit }: Reference): CustomRange | null {
-  if (low > percentLimit) return { low: low - percentLimit, high: high - percentLimit };
+  if (high > percentLimit) return { low: Math.max(low - percentLimit, 0), high: high - percentLimit };
   return full === undefined ? null : { low: round((low / 100) * full), high: round((high / 100) * full) };
 }
 
 function measuredTarget(unit: "bpm" | "w", step: WorkoutStepMesg, reference: Reference): StepTarget {
-  const custom = customRange(step);
   const zone = step.targetValue;
-  const range = zone ? zoneRange(zone, reference) : mapPresent(custom, (percentOrOffset) => absoluteRange(percentOrOffset, reference));
+  const range = zone ? zoneRange(zone, reference) : mapPresent(customRange(step), (percentOrOffset) => absoluteRange(percentOrOffset, reference));
   return range === null ? unknownTarget(step) : { unit, ...range };
 }
 
 function unknownTarget({ targetType, targetValue }: WorkoutStepMesg): StepTarget {
   const name = snakeCase(String(targetType));
-  return { unit: "other", name: targetValue ? `${name} zone ${String(targetValue)}` : name };
+  return { unit: "other", name: targetValue && targetType !== "swimStroke" ? `${name} zone ${String(targetValue)}` : name };
 }
 
 function stepTarget(step: WorkoutStepMesg, { paced, bpm, w }: References): StepTarget | null {
