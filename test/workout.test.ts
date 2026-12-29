@@ -102,6 +102,23 @@ describe("a workout followed on the watch", () => {
     expect(workout.steps[0]).toMatchObject({ reps_planned: 2, reps_done: 2, done: [{ laps: [1, 2] }, { laps: [4, 5] }] });
   });
 
+  it.each([
+    ["split just before its end", [299.4, 0.6, 299.4, 0.6], [[1, 2], [3, 4]]],
+    ["that ended slightly early", [297, 300], [[1], [2]]],
+    ["stopped with the lap button", [200, 300], [[1], [2]]],
+  ])("keeps apart back-to-back reps, one %s", async (_, seconds, laps) => {
+    const workout = await followed([time(5), repeat(0, 2)], seconds.map((lap) => ({ step: 0, seconds: lap, meters: lap * 3 })));
+    expect(workout.steps[0]?.done.map((rep) => rep["laps"])).toEqual(laps);
+  });
+
+  it("counts one long rep when a step inside a repeat overruns", async () => {
+    const workout = await followed(
+      [distance(1000), { ...time(1), intensity: "rest" }, repeat(0, 2)],
+      [{ step: 0, seconds: 300, meters: 1000 }, { step: 0, seconds: 30, meters: 100 }, { step: 1, seconds: 60, meters: 0 }],
+    );
+    expect(workout.steps[0]).toMatchObject({ reps_done: 1, done: [{ laps: [1, 2] }] });
+  });
+
   it("says so when the laps do not carry the step they belong to", async () => {
     expect(await followed(VO2MAX, [{ seconds: 600, meters: 1000 }])).toEqual({
       name: "Track night",
@@ -129,7 +146,7 @@ describe("a workout followed on the watch", () => {
   });
 
   it("turns heart-rate, power and speed targets into bpm, watts and km/h", async () => {
-    const target = (targetType: "heartRate" | "power" | "speed", low: number, high: number): WorkoutStepMesg => ({
+    const target = (targetType: NonNullable<WorkoutStepMesg["targetType"]>, low: number, high: number): WorkoutStepMesg => ({
       ...time(5),
       targetType,
       targetValue: 0,
@@ -144,9 +161,20 @@ describe("a workout followed on the watch", () => {
       { ...time(5), targetType: "heartRate", targetValue: 5 },
       target("power", 90, 100),
       target("power", 1200, 1220),
-      { ...target("power", 1200, 1220), targetType: "power3s" },
+      target("power", 1000, 1220),
+      target("power", 0, 80),
+      target("heartRate", 100, 240),
+      target("power3s", 1200, 1220),
+      target("power10s", 1200, 1220),
+      target("power30s", 1200, 1220),
+      target("powerLap", 1200, 1220),
+      target("heartRateLap", 250, 260),
+      { ...time(5), targetType: "power", targetValue: 1 },
+      { ...time(5), targetType: "power", targetValue: 2 },
       { ...time(5), targetType: "power", targetValue: 6 },
       target("speed", 8000, 9000),
+      target("speedLap", 8000, 9000),
+      { ...time(5), targetType: "swimStroke", targetValue: 3 },
       { ...time(5), targetType: "cadence", targetValue: 3 },
     ];
     const ride = await followed(steps, steps.map((_, step) => ({ step, seconds: 300, meters: 2550, heartRate: 150, power: 210 })), "cycling");
@@ -158,9 +186,20 @@ describe("a workout followed on the watch", () => {
       ["177 to 200 bpm", "below"],
       ["270 to 300 W", "below"],
       ["200 to 220 W", "on_target"],
+      ["0 to 220 W", "on_target"],
+      ["0 to 240 W", "on_target"],
+      ["0 to 140 bpm", "above"],
       ["200 to 220 W", "on_target"],
+      ["200 to 220 W", "on_target"],
+      ["200 to 220 W", "on_target"],
+      ["200 to 220 W", "on_target"],
+      ["150 to 160 bpm", "on_target"],
+      ["0 to 165 W", "above"],
+      ["165 to 225 W", "on_target"],
       ["power zone 6", null],
       ["28.8 to 32.4 km/h", "on_target"],
+      ["28.8 to 32.4 km/h", "on_target"],
+      ["swim_stroke", null],
       ["cadence zone 3", null],
     ]);
   });
