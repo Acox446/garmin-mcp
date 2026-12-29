@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, eachDate } from "../src/dates.js";
 import { openDatabase } from "../src/db.js";
 import { GoalStore } from "../src/goals.js";
+import { PlanStore } from "../src/plans.js";
 import { createPrivateApi } from "../src/private-api.js";
 import { activity, dailySummary, freezeMadridEvening, garminData, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
@@ -60,7 +61,7 @@ beforeEach(async () => {
   stubGarmin(garmin);
   const db = openDatabase(":memory:");
   await new Promise<void>((resolve) => {
-    server = createPrivateApi(garminData(db), new GoalStore(db)).listen(0, "127.0.0.1", () => {
+    server = createPrivateApi(garminData(db), new GoalStore(db), new PlanStore(db)).listen(0, "127.0.0.1", () => {
       resolve();
     });
   });

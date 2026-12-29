@@ -12,6 +12,7 @@ const SYNC_MARKER_MIGRATION = 10;
 const FILE_ERROR_MIGRATION = 11;
 const HASHED_SECRETS_MIGRATION = 12;
 const WORKOUT_MIGRATION = 13;
+const PLAN_MIGRATION = 14;
 const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 
 function databasePath(): string {
@@ -32,6 +33,7 @@ function insertClientWithReadableSecret(path: string, client: Record<string, unk
 
 function rewindTo(path: string, version: number): void {
   const db = new Database(path);
+  if (version < PLAN_MIGRATION) db.exec("DROP TABLE planned_workouts");
   if (version < WORKOUT_MIGRATION) db.exec("ALTER TABLE activities DROP COLUMN workout");
   if (version < FILE_ERROR_MIGRATION) db.exec("ALTER TABLE activities DROP COLUMN file_error");
   if (version < HASHED_SECRETS_MIGRATION) {

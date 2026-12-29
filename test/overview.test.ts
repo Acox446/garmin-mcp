@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addDays, eachDate } from "../src/dates.js";
 import { dailySummaryBriefView, sleepBriefView } from "../src/views.js";
 import { runFile, steadyRun } from "./fit-files.js";
-import { callJsonOn, connect, dailySummary, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { callJsonOn, connect, dailySummary, FITNESS_AGE, freezeMadridEvening, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 let dataDir: string;
 
@@ -148,6 +148,7 @@ function stubAccount(days: string[], activities: GarminActivity[]): string[] {
       return Response.json(VO2MAX.filter(({ generic }) => recorded.includes(generic.calendarDate)));
     }
     if (url.pathname.startsWith("/biometric-service")) return Response.json(HR_ZONES);
+    if (url.pathname.startsWith("/fitnessage-service")) return Response.json(FITNESS_AGE);
     if (url.pathname.startsWith("/download-service")) return new Response(RUN_ARCHIVE);
     return Response.json([]);
   });
@@ -173,6 +174,7 @@ describe("get_today", () => {
       "readiness",
       "load",
       "recent_activities",
+      "planned_today",
       "next_race",
       "notes",
     ]);
@@ -250,6 +252,7 @@ describe("get_today", () => {
         load_7d: 0,
       },
       recent_activities: [],
+      planned_today: [],
       next_race: null,
       notes: [
         "Personal baselines need at least 14 days of data before the last 7; there are 0, so comparisons and most flags are not available yet.",
@@ -349,6 +352,7 @@ describe("get_athlete_context", () => {
       "data_since",
       "heart_rate",
       "vo2max",
+      "fitness_age",
       "training_load",
       "running",
       "sport_mix_28d",
@@ -429,6 +433,7 @@ describe("get_athlete_context", () => {
       if (url.pathname.startsWith("/biometric-service")) {
         return Response.json([{ sport: "DEFAULT", trainingMethod: "HR_MAX", zone1Floor: 95, restingHeartRateUsed: 60 }]);
       }
+      if (url.pathname.startsWith("/fitnessage-service")) return Response.json({});
       if (url.pathname.startsWith("/usersummary-service")) {
         const day = (calendarDate: string, restingValue: number) => ({ calendarDate, heartRate: { restingValue } });
         return Response.json({ data: [day(addDays(TODAY, -30), 80), day(YESTERDAY, 50), day(TODAY, 53)] });
@@ -451,6 +456,7 @@ describe("get_athlete_context", () => {
         ]);
       }
       if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: [] });
+      if (url.pathname.startsWith("/fitnessage-service")) return Response.json({});
       return Response.json([]);
     });
     expect((await callJsonOn(await connect(), "get_athlete_context"))["vo2max"]).toEqual({
@@ -471,6 +477,16 @@ describe("get_athlete_context", () => {
       data_since: { history_start: TODAY, history_days: 0 },
       heart_rate: { hr_zones: await callJsonOn(client, "get_hr_zones"), resting_hr_30d_avg: null },
       vo2max: null,
+      fitness_age: {
+        fitness_age: 29.5,
+        chronological_age: 35,
+        previous: 30.1,
+        achievable: 27,
+        based_on: {
+          vigorous_days_avg: { value: 2.1, target: 3, potential_age: 28.2, out_of_date: false },
+          rhr: { value: 50, target: null, potential_age: null, out_of_date: false },
+        },
+      },
       training_load: {
         fitness_ctl: 0,
         fatigue_atl: 0,
@@ -505,6 +521,35 @@ describe("get_athlete_context", () => {
       `/metrics-service/metrics/maxmet/daily/${addDays(TODAY, -7)}/${TODAY}`,
       "/usersummary-service/v2/dailysummaries",
     ]);
+  });
+
+  it("asks Garmin for the fitness age once a day, and leaves it out while Garmin has none", async () => {
+    freezeMadridEvening();
+    const requests = stubAccount([], []);
+    const client = await connect();
+    const fitnessAgeRequests = () => requests.filter((path) => path.startsWith("/fitnessage-service"));
+    await callJsonOn(client, "get_athlete_context");
+    await callJsonOn(client, "get_athlete_context");
+    expect(fitnessAgeRequests()).toEqual([`/fitnessage-service/fitnessage/v2/${TODAY}`]);
+    stubGarmin((url) => Response.json(/usersummary/.test(url.pathname) ? { data: [] } : /fitnessage/.test(url.pathname) ? { chronologicalAge: 35 } : []));
+    vi.setSystemTime(new Date(`${addDays(TODAY, 1)}T10:00:00Z`));
+    expect((await callJsonOn(client, "get_athlete_context"))["fitness_age"]).toBeNull();
+  });
+
+  it.each([
+    ["an error", () => new Response("", { status: 404 })],
+    ["nothing", () => new Response("")],
+  ])("still answers, with a note, when Garmin gives %s for the fitness age", async (_, answer) => {
+    freezeMadridEvening();
+    stubGarmin((url) => {
+      if (url.pathname.startsWith("/fitnessage-service")) return answer();
+      return Response.json(url.pathname.startsWith("/usersummary-service") ? { data: [] } : []);
+    });
+    expect(await callJsonOn(await connect(), "get_athlete_context")).toMatchObject({
+      fitness_age: null,
+      race_goals: [],
+      notes: expect.arrayContaining([expect.stringMatching(/did not give the fitness age/)]) as unknown,
+    });
   });
 
   it("reuses what get_today just fetched", async () => {

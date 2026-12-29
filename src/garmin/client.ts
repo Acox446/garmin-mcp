@@ -3,6 +3,7 @@ import { splitDateRange, type DateRange } from "../dates.js";
 import {
   activityDetailSchema,
   dailySummariesSchema,
+  fitnessAgeSchema,
   heartRateZonesSchema,
   hrvDailySummarySchema,
   maxMetSchema,
@@ -11,6 +12,7 @@ import {
   type ActivityDetail,
   type DailySleep,
   type DailySummary,
+  type FitnessAge,
   type HeartRateZones,
   type HrvSummary,
   type MaxMet,
@@ -197,6 +199,10 @@ export class GarminClient {
 
   async heartRateZones(): Promise<HeartRateZones[]> {
     return this.#getJson("/biometric-service/heartRateZones/v2", z.array(heartRateZonesSchema));
+  }
+
+  async fitnessAge(date: string): Promise<FitnessAge> {
+    return this.#getJson(`/fitnessage-service/fitnessage/v2/${date}`, fitnessAgeSchema);
   }
 
   async #perChunk<T>(range: DateRange, fetchChunk: (chunk: DateRange) => Promise<T[]>): Promise<T[]> {

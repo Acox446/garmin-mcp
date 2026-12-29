@@ -1,5 +1,6 @@
 import { addDays, within, type DateRange } from "./dates.js";
 import type { DailySleep, DailySummary, HrvSummary, SummarizedActivity } from "./garmin/schemas.js";
+import { weekPlanReport, type PlanOutcome } from "./plans.js";
 import { mapPresent, round } from "./units.js";
 import { activityListItem, formatDuration, totalZoneSeconds } from "./views.js";
 
@@ -15,6 +16,7 @@ type WeeklyInputs = {
   sleep: DailySleep[];
   dailySummaries: DailySummary[];
   hrv: HrvSummary[];
+  planOutcomes: PlanOutcome[];
 };
 
 export function weekRange(weekStart: string): DateRange {
@@ -52,7 +54,7 @@ function longestRunView(run: SummarizedActivity) {
   return { id, date, duration, distance_km, avg_pace, avg_hr };
 }
 
-export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }: WeeklyInputs) {
+export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv, planOutcomes }: WeeklyInputs) {
   const runs = activities.filter(isRun);
   const longestRun = runs.reduce<SummarizedActivity | null>(
     (longest, run) => ((run.duration ?? 0) > (longest?.duration ?? 0) ? run : longest),
@@ -84,5 +86,6 @@ export function weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv
     },
     avg_resting_hr: mapPresent(avgRestingHr, (value) => round(value, 1)),
     hrv: hrvTrend(weekStart, hrv),
+    planned_workouts: weekPlanReport(planOutcomes),
   };
 }

@@ -13,6 +13,7 @@ import {
   trainingLoadReport,
   trainingLoadSummary,
 } from "./insights.js";
+import { outcomesBetween, planOfActivity, type PlanStore } from "./plans.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
@@ -107,8 +108,8 @@ function missingDates(range: DateRange, present: Set<string>): string[] {
   return eachDate(range).filter((date) => date <= today && !present.has(date));
 }
 
-const LOCAL_WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
-const LOCAL_DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
+export const LOCAL_WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
+export const LOCAL_DELETE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 const LOCAL_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 const FASTEST_PLAUSIBLE_PACE_S_PER_KM = 150;
@@ -176,7 +177,7 @@ function registerGoalTools(server: McpServer, goals: GoalStore): void {
   );
 }
 
-export function registerTools(server: McpServer, data: GarminData, goals: GoalStore): void {
+export function registerTools(server: McpServer, data: GarminData, goals: GoalStore, plans: PlanStore): void {
   registerGoalTools(server, goals);
   server.registerTool(
     "list_activities",
@@ -199,13 +200,17 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get activity",
       description:
-        "Call when the user asks about one workout in detail. Returns its list_activities fields plus time per HR zone; moving (foot and cycling) and elapsed time; strength sets and reps; training effect label, and the RPE (1-10) and feel entered in Garmin Connect; power; cycling speed (km/h); for running, walking and hiking grade-adjusted pace, running dynamics and Garmin's fastest 1k to marathon within it; elevation; Body Battery change; sweat loss; event type (race or not); set_personal_record (which record is not known); Garmin's splits; followed_workout: null without a Garmin compliance score, else for the structured workout followed on the watch its name, Garmin's compliance score (0-100) and per step the planned length, target and reps against each rep done, with result on_target, faster, slower, above or below, or a note saying why the steps are missing. For laps, use get_activity_laps.",
+        "Call when the user asks about one workout in detail. Returns its list_activities fields plus time per HR zone; moving (foot and cycling) and elapsed time; strength sets and reps; training effect label, and the RPE (1-10) and feel entered in Garmin Connect; power; cycling speed (km/h); for running, walking and hiking grade-adjusted pace, running dynamics and Garmin's fastest 1k to marathon within it; elevation; Body Battery change; sweat loss; event type (race or not); set_personal_record (which record is not known); Garmin's splits; followed_workout: null without a Garmin compliance score, else for the structured workout followed on the watch its name, Garmin's compliance score (0-100) and per step the planned length, target and reps against each rep done, with result on_target, faster, slower, above or below, or a note saying why the steps are missing; plan: null, or the set_planned_workout entry this activity fulfils, with its planned steps against the laps in the same form. For laps, use get_activity_laps.",
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
     async ({ id }) => {
       const { summary, detail } = await data.activity(id);
-      return json({ ...activityView(summary, detail), followed_workout: await followedWorkoutReport(data, detail) });
+      return json({
+        ...activityView(summary, detail),
+        followed_workout: await followedWorkoutReport(data, detail),
+        plan: await planOfActivity(data, plans, summary, localToday()),
+      });
     },
   );
 
@@ -379,7 +384,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     {
       title: "Get weekly report",
       description:
-        "Call when the user asks how a calendar week went. Returns for the 7 days from week_start: running km, run count, longest run, time per HR zone across all activities, average sleep, average resting HR, and the week's HRV against the 4 weeks before. Defaults to the current week, from Monday. To compare any two stretches of days, use compare_periods.",
+        "Call when the user asks how a calendar week went. Returns for the 7 days from week_start: running km, run count, longest run, time per HR zone across all activities, average sleep, average resting HR, the week's HRV against the 4 weeks before, and planned_workouts (null if none): how many were done, moved to another day of the same Monday-to-Sunday week, skipped or still to do. Defaults to the current week, from Monday. To compare any two stretches of days, use compare_periods.",
       inputSchema: z.object({
         week_start: isoDate
           .optional()
@@ -390,13 +395,14 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
     async ({ week_start }) => {
       const weekStart = week_start ?? mondayOf(localToday());
       const week = weekRange(weekStart);
-      const [activities, sleep, dailySummaries, hrv] = await Promise.all([
+      const [activities, sleep, dailySummaries, hrv, planOutcomes] = await Promise.all([
         data.activities(week),
         data.daily("sleep", week),
         data.daily("daily_summary", week),
         data.daily("hrv", { start: hrvBaselineRange(weekStart).start, end: week.end }),
+        outcomesBetween(data, plans, week, localToday()),
       ]);
-      return json(weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv }));
+      return json(weeklyReport({ weekStart, activities, sleep, dailySummaries, hrv, planOutcomes }));
     },
   );
 }

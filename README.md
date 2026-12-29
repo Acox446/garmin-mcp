@@ -15,6 +15,7 @@ Ask Claude things like:
 - *"Is my resting heart rate trending down?"*
 - *"What 10k time am I in shape for, and how far am I from my spring half-marathon goal?"*
 - *"Show me the laps of yesterday's intervals and whether my heart rate drifted."*
+- *"Plan 6×800 m at 3:45/km for Thursday."* And afterwards: *"Did I hit it?"*
 - *"Chart my HRV and training load for the last two months."*
 - *"Why is last night's sleep missing?"*
 
@@ -31,8 +32,9 @@ Ask Claude things like:
   - **A VDOT (Daniels-Gilbert)** from a run marked as a race, or else the higher of a heart-rate estimate from steady runs and your best continuous effort of 5 km or more.
   - **Race predictions** with Riegel alongside, **Daniels-style training paces**, and an **efficiency and aerobic-decoupling trend**.
 - **Race goals:** save a race's date, distance and target time; running performance then reports the predicted time, the gap to the target and the VDOT the target needs.
+- **Planned workouts:** save what you mean to do on a day, with its steps if it has them. Once done, each step is compared with the laps you ran, and the weekly report counts what was done, moved to another day of that week or skipped. An activity counts for a plan by its sport and day alone, so an extra run can stand in for a skipped one. Plans never reach the watch or Garmin Connect. In a workout the watch did not guide, the reps are the laps at least 10% faster than the rest (on a ride, with 10% more power) whose lengths fit the plan. This needs the lap button pressed at the ends of steps that auto-lap does not end. When the laps are not clear enough, as in a progression run, it says so instead of comparing.
 
-**One call for the usual questions.** `get_today` answers "how am I today?" with last night's sleep and HRV, the readiness verdict, training load and recent activities. `get_athlete_context` gives Claude your zones, fitness, paces and race goals at the start of a training conversation. Answers carry the main numbers by default and every field on request.
+**One call for the usual questions.** `get_today` answers "how am I today?" with last night's sleep and HRV, the readiness verdict, training load, recent activities and the workout planned for today. `get_athlete_context` gives Claude your zones, fitness, paces and race goals at the start of a training conversation. Answers carry the main numbers by default and every field on request.
 
 **Comparisons and trends.** Compare a stretch of days with the one before, tell whether one metric is rising or falling, put activities side by side, or find the runs most like one, with the arithmetic done on the server.
 
@@ -53,12 +55,12 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
                               │   discovery, client metadata and registration, consent page,      │
                               │   GitHub sign-in (one allowed user ID), PKCE, rotating tokens     │
                               │ /mcp: streamable HTTP, stateless, bearer auth                     │
-                              │   27 tools ─▶ cache-first data layer + analytics                  │
+                              │   30 tools ─▶ cache-first data layer + analytics                  │
                               └────────────────────────────┬──────────────────────────────────────┘
                                                            │
                          SQLite data/garmin.db ◀───────────┼──────────▶ Garmin Connect Personal API
                          (activities, laps, daily data,    │            (key in the macOS Keychain,
-                          OAuth state, race goals)         │             short-lived token in memory)
+                          OAuth state, goals and plans)    │             short-lived token in memory)
                                                            │
                                        nightly sync (launchd, 04:30)
 ```
@@ -68,7 +70,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 **Privacy.**
 - **Stripped:** coordinates, names, photos, URLs and owner fields are removed before any response.
 - **Kept:** the name of a workout followed on the watch, as you or its author titled it.
-- **Read-only to Garmin:** the server only writes to its own database, for OAuth state and race goals.
+- **Read-only to Garmin:** the server only writes to its own database, for OAuth state, race goals and planned workouts.
 - **Not exposed:** the server listens on `127.0.0.1` only, and the tunnel is the single way in.
 - **Sign-in:** tokens and client secrets are stored only as hashes. A refresh token presented a second time ends that whole sign-in, so Claude has to be connected again. Clients that never completed a sign-in are deleted a day after they last asked for consent.
 
@@ -76,7 +78,7 @@ claude.ai ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudflared
 
 Tools return JSON. Dates are `YYYY-MM-DD` in the configured time zone, and timestamps carry their UTC offset. The server also sends Claude short instructions on which tool to start with and when to prefer the comparison tools.
 
-Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
+Date ranges are optional. With no dates a tool covers the last 7 days ending today, `start_date` alone runs through today, and `end_date` alone covers the 7 days ending then; `get_trend` defaults to 28 days. `list_planned_workouts` looks ahead instead: today and the next 6 days, or the 7 days from `start_date`. A range spans at most 92 days, and `compare_periods` and `get_trend` refuse an `end_date` after today. The data tools start their answer with the `range` they used, and `get_sleep`, `get_hrv` and `get_daily_summary` also list `missing_dates` (requested days with no record).
 
 `get_sleep`, `get_daily_summary`, `get_training_load`, `get_readiness`, `get_patterns` and `get_running_performance` answer with the main numbers unless called with `detail: "full"`, which adds the remaining fields and, for the four analysis tools, a `method` text that states every formula.
 
@@ -84,22 +86,22 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 
 | Tool | Returns |
 | --- | --- |
-| `get_today()` | Last night's sleep and HRV, today's daily summary, the readiness verdict with its flags and sleep debt, training load, yesterday's and today's activities, the next race goal, and a warning from 30 days before the Garmin key expires |
-| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
+| `get_today()` | Last night's sleep and HRV, today's daily summary, the readiness verdict with its flags and sleep debt, training load, yesterday's and today's activities, `planned_today` (the workouts planned for today and whether they are done), the next race goal, and a warning from 30 days before the Garmin key expires |
+| `get_athlete_context()` | HR zones with the measured 30-day resting HR, latest running and cycling VO2 max with their dates, Garmin's fitness age and what it is based on, fitness, fatigue and form, VDOT with race predictions, training paces and best efforts, the last 28 days per sport, upcoming race goals |
 
 ### Data
 
 | Tool | Returns |
 | --- | --- |
 | `list_activities(start_date?, end_date?)` | id, local date/time, type, duration, distance, average pace (running, walking, hiking), average/max HR, calories, training load, aerobic/anaerobic training effect |
-| `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries. For a structured workout followed on the watch also `followed_workout`: its name, Garmin's compliance score, and per step the planned length, target and reps against what each rep was (`on_target`, `faster`, `slower`, `above`, `below`) |
+| `get_activity(id)` | Time per HR zone, strength sets/reps/weights, training load/effect, RPE and feel, running dynamics and power, grade-adjusted pace, Garmin's fastest 1k–marathon within the activity, race/PR flags, elevation, Body Battery change, sweat loss, Garmin split summaries. For a structured workout followed on the watch also `followed_workout`: its name, Garmin's compliance score, and per step the planned length, target and reps against what each rep was (`on_target`, `faster`, `slower`, `above`, `below`). For an activity that fulfils a planned workout also `plan`, in the same form |
 | `get_activity_laps(id)` | Per lap from the FIT file: trigger, duration, distance, pace, avg/max HR, cadence, power and the step of the followed workout. Also a run analysis: efficiency, aerobic decoupling, HR drift, pace variability, rest-free best efforts. |
 | `get_sleep(start_date?, end_date?, detail?)` | Per night: total, deep, light, REM, awake, score, start/end, Garmin's sleep need; in full also the score factors, breathing rate, sleep stress, average HR, awakenings and naps |
 | `get_hrv(start_date?, end_date?)` | Nightly average HRV, Garmin status, feedback and baseline band, and a 7-night mean (log scale, at least 3 nights, computed like the one `get_readiness` compares with the baseline) |
 | `get_daily_summary(start_date?, end_date?, detail?)` | Resting HR, stress, Body Battery, steps, intensity minutes, calories; in full also minutes per stress band, Body Battery charge/drain events and breathing rate |
 | `get_vo2max(start_date?, end_date?)` | Daily VO2 max (running/generic, cycling) |
 | `get_hr_zones()` | Configured HR zones per sport |
-| `get_weekly_report(week_start?)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks; defaults to the current week |
+| `get_weekly_report(week_start?)` | Running km, run count, longest run, time per HR zone, avg sleep, avg resting HR, HRV vs the previous 4 weeks, planned workouts done, moved, skipped and still to do; defaults to the current week |
 
 ### Analysis
 
@@ -119,11 +121,14 @@ Date ranges are optional. With no dates a tool covers the last 7 days ending tod
 | `compare_activities(ids)` | 2 to 5 activities side by side with their run analysis, and each one's difference from the first |
 | `find_similar_activities(id, days?)` | Activities of the same type within 20% of its distance (or duration, under 500 m) in the last `days` (180 by default), newest first, with its pace rank among them |
 
-### Goals
+### Goals and plans
 
 | Tool | Returns |
 | --- | --- |
 | `set_race_goal`, `list_race_goals`, `delete_race_goal` | Race goals (date, distance, optional target time and name), stored on this server |
+| `set_planned_workout` | Adds or changes a planned workout (date, sport, title, optional note, optional steps with a duration or distance and a pace, heart-rate, power or speed range), stored on this server |
+| `list_planned_workouts(start_date?, end_date?)` | Planned workouts with their steps, whether each is `planned`, `done`, `moved` or `skipped`, and the activity that fulfilled it; defaults to today and the next 6 days |
+| `delete_planned_workout(id)` | Deletes a planned workout |
 
 ### Charts
 
@@ -171,6 +176,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
+| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` is called: one answer is kept for the day, until the server restarts |
 
 The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 
@@ -293,6 +299,8 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/charts.ts`, `src/chart-types.ts`, `ui/` | Chart tools, the data they plot, and the MCP App view (TypeScript and SVG, bundled into one HTML file by Vite) |
 | `src/analytics/`, `src/insights.ts` | Training load, readiness, running performance, trend statistics (pure functions) |
 | `src/goals.ts` | Race goals |
+| `src/plans.ts`, `src/plan-tools.ts` | Planned workouts, the activity that fulfils each, and their tools |
+| `src/plan-alignment.ts` | Which laps belong to which planned step when the workout was not followed on the watch |
 | `src/sync.ts`, `src/nightly-sync.ts`, `src/monitor.ts` | Nightly sync and backfill: the launchd entry point, the steps it runs and the ping that reports each run |
 | `launchd/`, `scripts/` | LaunchAgent and tunnel templates; setup and secret scripts |
 

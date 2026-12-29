@@ -234,6 +234,7 @@ describe("hrvView", () => {
 describe("weeklyReport", () => {
   const report = weeklyReport({
     weekStart: "2026-11-30",
+    planOutcomes: [],
     activities: [
       activity({ activityId: 1, duration: 1800, distance: 5000, averageHR: 150, hrTimeInZone_2: 600, hrTimeInZone_3: 1200 }),
       activity({

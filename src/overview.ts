@@ -5,6 +5,7 @@ import { addDays, localToday, TIME_ZONE } from "./dates.js";
 import type {
   DailySleep,
   DailySummary,
+  FitnessAge,
   HeartRateZones,
   HrvSummary,
   MaxMet,
@@ -12,12 +13,14 @@ import type {
 } from "./garmin/schemas.js";
 import { raceGoalView, type GoalStore, type RaceGoal } from "./goals.js";
 import { readinessReport, restingHrAverage, runningReport, trainingLoadReport } from "./insights.js";
+import { outcomesBetween, planOutcomeView, type PlanOutcome, type PlanStore } from "./plans.js";
 import { keyExpiryWarnings, readKeyExpiry, type KeyExpiry } from "./status.js";
 import { json, READ_ONLY } from "./tools.js";
 import { mapPresent, round } from "./units.js";
 import {
   activityListItem,
   dailySummaryBriefView,
+  fitnessAgeView,
   hrvDays,
   hrvFetchRange,
   hrZonesView,
@@ -38,6 +41,7 @@ type TodayData = {
   readiness: ReadinessReport;
   load: TrainingLoadReport;
   activities: SummarizedActivity[];
+  plans: PlanOutcome[];
   goals: RaceGoal[];
   keyExpiry: KeyExpiry;
 };
@@ -77,7 +81,7 @@ function loadToday({
   return { fitness_ctl, fatigue_atl, form_tsb, ramp_7d, acute_chronic_ratio, load_spike, load_7d };
 }
 
-export function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals, keyExpiry }: TodayData) {
+export function todayAnswer({ today, watchDataThrough, night, hrv, summary, readiness, load, activities, plans, goals, keyExpiry }: TodayData) {
   return {
     date: today,
     watch_data_through: watchDataThrough,
@@ -87,6 +91,7 @@ export function todayAnswer({ today, watchDataThrough, night, hrv, summary, read
     readiness: readinessToday(readiness),
     load: loadToday(load),
     recent_activities: activities.map(activityListItem),
+    planned_today: plans.map(planOutcomeView),
     next_race: upcomingRaceGoals(goals, today)[0] ?? null,
     notes: uniqueNotes(
       keyExpiry.state === "recorded" ? keyExpiryWarnings(keyExpiry.date, today) : [],
@@ -96,7 +101,7 @@ export function todayAnswer({ today, watchDataThrough, night, hrv, summary, read
   };
 }
 
-export async function fetchToday(data: GarminData, goals: GoalStore, today: string): Promise<TodayData> {
+export async function fetchToday(data: GarminData, goals: GoalStore, planStore: PlanStore, today: string): Promise<TodayData> {
   const readiness = await readinessReport(data, today);
   const load = await trainingLoadReport(data, today);
   const todayOnly = { start: today, end: today };
@@ -107,10 +112,12 @@ export async function fetchToday(data: GarminData, goals: GoalStore, today: stri
     data.daily("daily_summary", todayOnly),
     data.activities({ start: addDays(today, -1), end: today }),
   ]);
-  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, goals: goals.all(), keyExpiry: readKeyExpiry() };
+  const plans = await outcomesBetween(data, planStore, todayOnly, today);
+  return { today, watchDataThrough, night, hrv, summary, readiness, load, activities, plans, goals: goals.all(), keyExpiry: readKeyExpiry() };
 }
 
 const VO2MAX_DAYS = 90;
+const FITNESS_AGE_FAILED = "Garmin did not give the fitness age just now; everything else is complete. Ask again later.";
 const SPORT_MIX_DAYS = 28;
 
 type AthleteData = {
@@ -119,6 +126,7 @@ type AthleteData = {
   zones: HeartRateZones[];
   restingHr: number | null;
   vo2max: MaxMet[];
+  fitnessAge: FitnessAge | null;
   running: RunningReport;
   activities: SummarizedActivity[];
   goals: RaceGoal[];
@@ -179,7 +187,7 @@ function latestVo2max(records: MaxMet[]) {
   };
 }
 
-function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, activities, goals }: AthleteData) {
+function athleteContextAnswer({ today, load, zones, restingHr, vo2max, fitnessAge, running, activities, goals }: AthleteData) {
   return {
     as_of: today,
     time_zone: TIME_ZONE,
@@ -189,36 +197,38 @@ function athleteContextAnswer({ today, load, zones, restingHr, vo2max, running, 
       resting_hr_30d_avg: mapPresent(restingHr, (average) => round(average, 1)),
     },
     vo2max: latestVo2max(vo2max),
+    fitness_age: mapPresent(fitnessAge, fitnessAgeView),
     training_load: trainingLoadContext(load),
     running: runningContext(running),
     sport_mix_28d: sportMix(activities),
     race_goals: upcomingRaceGoals(goals, today),
-    notes: uniqueNotes(load.notes, running.notes),
+    notes: uniqueNotes(fitnessAge === null ? [FITNESS_AGE_FAILED] : [], load.notes, running.notes),
   };
 }
 
 async function fetchAthleteContext(data: GarminData, goals: GoalStore, today: string): Promise<AthleteData> {
   const load = await trainingLoadReport(data, today);
-  const [zones, restingHr, vo2max, running, activities] = await Promise.all([
+  const [zones, restingHr, vo2max, fitnessAge, running, activities] = await Promise.all([
     data.heartRateZones(),
     restingHrAverage(data, today),
     data.daily("vo2max", { start: addDays(today, -(VO2MAX_DAYS - 1)), end: today }),
+    data.fitnessAgeToday().catch(() => null),
     runningReport(data, goals, today),
     data.activities({ start: addDays(today, -(SPORT_MIX_DAYS - 1)), end: today }),
   ]);
-  return { today, load, zones, restingHr, vo2max, running, activities, goals: goals.all() };
+  return { today, load, zones, restingHr, vo2max, fitnessAge, running, activities, goals: goals.all() };
 }
 
-export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore): void {
+export function registerOverviewTools(server: McpServer, data: GarminData, goals: GoalStore, plans: PlanStore): void {
   server.registerTool(
     "get_today",
     {
       title: "Get today",
       description:
-        "Call first when the user asks how they are today or whether to train hard today. Returns watch_data_through; last night's sleep and HRV (7-night mean, Garmin baseline); today's daily summary; the readiness verdict with flags, illness watch and 7-day sleep debt; training load (fitness, fatigue, form, ramp, acute:chronic ratio, load spike, 7-day load); yesterday's and today's activities; the next race goal; notes, including a warning from 30 days before the Garmin key expires. A part is null until the watch has synced it. For more on one part: get_readiness, get_sleep, get_activity.",
+        "Call first when the user asks how they are today or whether to train hard today. Returns watch_data_through; last night's sleep and HRV (7-night mean, Garmin baseline); today's daily summary; the readiness verdict with flags, illness watch and 7-day sleep debt; training load (fitness, fatigue, form, ramp, acute:chronic ratio, load spike, 7-day load); yesterday's and today's activities; planned_today, the workouts planned for today and whether they are done; the next race goal; notes, including a warning from 30 days before the Garmin key expires. A part is null until the watch has synced it. For more on one part: get_readiness, get_sleep, get_activity.",
       annotations: READ_ONLY,
     },
-    async () => json(todayAnswer(await fetchToday(data, goals, localToday()))),
+    async () => json(todayAnswer(await fetchToday(data, goals, plans, localToday()))),
   );
 
   server.registerTool(
@@ -226,7 +236,7 @@ export function registerOverviewTools(server: McpServer, data: GarminData, goals
     {
       title: "Get athlete context",
       description:
-        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest running and cycling VO2 max, each with its date; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
+        "Call once at the start of a training conversation, before planning or judging sessions. Returns history start; heart-rate zones per sport with the measured 30-day mean resting HR (Garmin's configured one is often out of date); the latest running and cycling VO2 max, each with its date; Garmin's fitness age with the previous one, the achievable one when Garmin gives it, and what it is based on; fitness, fatigue, form, ramp, 7- and 28-day load and 28-day intensity split; running VDOT and its source, race predictions, training paces and best efforts; the last 28 days per sport (sessions, hours, distance, load share); upcoming race goals; notes. For more: get_running_performance, get_training_load.",
       annotations: READ_ONLY,
     },
     async () => json(athleteContextAnswer(await fetchAthleteContext(data, goals, localToday()))),

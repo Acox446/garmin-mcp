@@ -5,6 +5,7 @@ import { GarminData } from "../src/data.js";
 import { openDatabase, type Db } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
+import { PlanStore } from "../src/plans.js";
 import { registerAllTools, SERVER_INSTRUCTIONS } from "../src/register.js";
 import { Store } from "../src/store.js";
 
@@ -26,7 +27,7 @@ export function garminData(db = openDatabase(":memory:")): GarminData {
 
 export async function connect(db = openDatabase(":memory:")): Promise<Client> {
   const server = new McpServer({ name: "garmin-test", version: "1" }, { instructions: SERVER_INSTRUCTIONS });
-  registerAllTools(server, { data: garminData(db), goals: new GoalStore(db), chartsHtml: CHART_HTML });
+  registerAllTools(server, { data: garminData(db), goals: new GoalStore(db), plans: new PlanStore(db), chartsHtml: CHART_HTML });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test", version: "1" });
@@ -62,6 +63,18 @@ export function freezeMadridEvening(): void {
 export function activity(activityId: number, date: string, typeKey: string, fields: Record<string, unknown> = {}) {
   return { activityId, startTimeGMT: `${date} 07:00:00`, activityType: { typeKey }, ...fields };
 }
+
+export const FITNESS_AGE = {
+  chronologicalAge: 35,
+  fitnessAge: 29.46,
+  previousFitnessAge: 30.12,
+  achievableFitnessAge: 27,
+  components: {
+    vigorousDaysAvg: { value: 2.1, targetValue: 3, potentialAge: 28.2, priority: 1, stale: false },
+    rhr: { value: 50, stale: false },
+  },
+  lastUpdated: `${TODAY}T00:00:00.0`,
+};
 
 export function sleepNight(calendarDate: string) {
   const end = Date.parse(`${calendarDate}T06:10:00Z`);

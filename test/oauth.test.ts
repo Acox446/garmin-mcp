@@ -9,6 +9,7 @@ import { GarminData } from "../src/data.js";
 import { openDatabase, type Db } from "../src/db.js";
 import { GarminClient } from "../src/garmin/client.js";
 import { GoalStore } from "../src/goals.js";
+import { PlanStore } from "../src/plans.js";
 import { SERVER_INSTRUCTIONS } from "../src/register.js";
 import { Store } from "../src/store.js";
 
@@ -59,7 +60,7 @@ beforeAll(async () => {
     resourceUrl: new URL(RESOURCE),
   });
   const data = new GarminData(new Store(db), new GarminClient(() => Promise.reject(new Error("Garmin is not used here"))));
-  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), provider, "<!doctype html>");
+  const app = createApp({ port: 0, publicUrl: PUBLIC_URL, allowedGithubUserId: OWNER.id }, data, new GoalStore(db), new PlanStore(db), provider, "<!doctype html>");
   server = createServer(app);
   base = await listen(server);
 });

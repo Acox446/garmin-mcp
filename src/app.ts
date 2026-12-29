@@ -12,6 +12,7 @@ import { oauthRoutes } from "./auth/routes.js";
 import type { ServerConfig } from "./config.js";
 import type { GarminData } from "./data.js";
 import type { GoalStore } from "./goals.js";
+import type { PlanStore } from "./plans.js";
 import { registerAllTools, SERVER_INSTRUCTIONS } from "./register.js";
 
 export const MCP_PATH = "/mcp";
@@ -72,11 +73,11 @@ function logMcpError(error: Error): void {
   console.error(`${new Date().toISOString()} MCP request failed:`, error);
 }
 
-function mcpHandler(data: GarminData, goals: GoalStore, chartsHtml: string) {
+function mcpHandler(data: GarminData, goals: GoalStore, plans: PlanStore, chartsHtml: string) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer({ name: "garmin", version: "0.1.0" }, { instructions: SERVER_INSTRUCTIONS });
-      registerAllTools(server, { data, goals, chartsHtml });
+      registerAllTools(server, { data, goals, plans, chartsHtml });
       return server;
     },
     { onerror: logMcpError, maxSubscriptions: MAX_SUBSCRIPTIONS },
@@ -131,6 +132,7 @@ export function createApp(
   config: ServerConfig,
   data: GarminData,
   goals: GoalStore,
+  plans: PlanStore,
   provider: GithubOAuthProvider,
   chartsHtml: string,
 ): Express {
@@ -162,7 +164,7 @@ export function createApp(
       expectedResource: mcpUrl,
     }),
   );
-  const mcp = mcpHandler(data, goals, chartsHtml);
+  const mcp = mcpHandler(data, goals, plans, chartsHtml);
   app.all(MCP_PATH, (req, res, next) => {
     mcp(req, res, req.body).catch(next);
   });
