@@ -60,10 +60,17 @@ async function json(response: Response): Promise<Record<string, unknown>> {
   return (await response.json()) as Record<string, unknown>;
 }
 
+let registrations = 0;
+
+function registrationHeaders(): Record<string, string> {
+  registrations += 1;
+  return { "Content-Type": "application/json", "X-Forwarded-For": `198.51.100.${String(registrations)}` };
+}
+
 async function register(redirectUri = CLAUDE_CALLBACK): Promise<Response> {
   return fetch(`${base}/register`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: registrationHeaders(),
     body: JSON.stringify({
       redirect_uris: [redirectUri],
       client_name: "Claude",
@@ -135,7 +142,7 @@ async function registeredWithSecret(): Promise<Credentials> {
   const registration = await json(
     await fetch(`${base}/register`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: registrationHeaders(),
       body: JSON.stringify({
         redirect_uris: [CLAUDE_CALLBACK],
         client_name: "Claude",
@@ -176,7 +183,7 @@ function refresh(client: { client_id: string; client_secret?: string }, refreshT
 async function registeredClientId(name = "Claude"): Promise<string> {
   const response = await fetch(`${base}/register`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: registrationHeaders(),
     body: JSON.stringify({ redirect_uris: [CLAUDE_CALLBACK], client_name: name, token_endpoint_auth_method: "none" }),
   });
   return String((await json(response))["client_id"]);
@@ -309,7 +316,7 @@ describe("request log", () => {
     }
   });
 
-  it("logs paths served by the SDK's routers as requested", async () => {
+  it("logs paths served by a mounted router as requested", async () => {
     expect(await loggedLine(`${base}/.well-known/oauth-authorization-server`)).toMatch(
       / GET \/\.well-known\/oauth-authorization-server 200 \d+ms$/,
     );
@@ -382,6 +389,81 @@ describe("client secrets", () => {
     });
     expect(revoke.status).toBe(400);
     expect((await initialize(issued.access_token)).status).toBe(200);
+  });
+});
+
+describe("revocation", () => {
+  function revoke(clientId: string, accessToken: string): Promise<Response> {
+    return fetch(`${base}/revoke`, { method: "POST", body: new URLSearchParams({ client_id: clientId, token: accessToken }) });
+  }
+
+  it("ends an access token for the client it was issued to, and for no other client", async () => {
+    const clientId = await registeredClientId();
+    const issued = await signIn({ client_id: clientId });
+
+    expect((await revoke(await registeredClientId(), issued.access_token)).status).toBe(200);
+    expect((await initialize(issued.access_token)).status).toBe(200);
+
+    expect((await revoke(clientId, issued.access_token)).status).toBe(200);
+    expect((await initialize(issued.access_token)).status).toBe(401);
+  });
+});
+
+describe("requests from a loopback client such as Claude Code", () => {
+  async function authorizeStatus(redirectUri: string): Promise<number> {
+    const registration = await register("http://localhost/callback");
+    expect(registration.status).toBe(201);
+    const { client_id } = await json(registration);
+    const authorize = new URL(`${base}/authorize`);
+    authorize.search = new URLSearchParams({
+      client_id: String(client_id),
+      redirect_uri: redirectUri,
+      response_type: "code",
+      code_challenge: (await pkceChallenge()).code_challenge,
+      code_challenge_method: "S256",
+    }).toString();
+    return (await fetch(authorize, { redirect: "manual" })).status;
+  }
+
+  it("accepts the registered redirect URI on any port", async () => {
+    expect(await authorizeStatus("http://localhost:3118/callback")).toBe(200);
+  });
+
+  it.each(["http://localhost:3118/other", "http://localhost.attacker.example/callback", "https://attacker.example/callback"])(
+    "refuses %s, which differs in more than the port",
+    async (redirectUri) => {
+      expect(await authorizeStatus(redirectUri)).toBe(400);
+    },
+  );
+
+  it("lets a page on another local port register and ask for tokens", async () => {
+    for (const path of ["/register", "/token"]) {
+      const preflight = await fetch(`${base}${path}`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:6274",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "content-type",
+        },
+      });
+      expect(preflight.headers.get("access-control-allow-origin")).toBe("*");
+      expect(preflight.headers.get("access-control-allow-headers")).toBe("content-type");
+    }
+  });
+});
+
+describe("rate limits", () => {
+  it("stops a caller that keeps guessing a client secret, without affecting others", async () => {
+    const client = await registeredWithSecret();
+    const guess = (from: string) =>
+      fetch(`${base}/token`, {
+        method: "POST",
+        headers: { "X-Forwarded-For": from },
+        body: new URLSearchParams({ grant_type: "refresh_token", client_id: client.client_id, client_secret: "guess", refresh_token: "x" }),
+      });
+    for (let attempt = 0; attempt < 50; attempt++) expect((await guess("203.0.113.1")).status).toBe(400);
+    expect((await guess("203.0.113.1")).status).toBe(429);
+    expect((await guess("203.0.113.2")).status).toBe(400);
   });
 });
 
@@ -542,6 +624,50 @@ describe("authorization code flow", () => {
       refresh_token: String(tokens["refresh_token"]),
     });
     expect(reusedRefresh.status).toBe(400);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["without PKCE", {}],
+    ["with a plain PKCE challenge", { code_challenge: "challenge", code_challenge_method: "plain" }],
+  ])("sends a request %s back to the client with its state, and shows no consent page", async (_, pkce) => {
+    const authorize = new URL(`${base}/authorize`);
+    authorize.search = new URLSearchParams({
+      client_id: await registeredClientId(),
+      redirect_uri: CLAUDE_CALLBACK,
+      response_type: "code",
+      state: "client-state",
+      ...pkce,
+    }).toString();
+    const response = await fetch(authorize, { redirect: "manual" });
+    expect(response.status).toBe(302);
+    const redirect = new URL(response.headers.get("location") ?? "");
+    expect(redirect.origin + redirect.pathname).toBe(CLAUDE_CALLBACK);
+    expect(redirect.searchParams.get("error")).toBe("invalid_request");
+    expect(redirect.searchParams.get("state")).toBe("client-state");
+  });
+
+  it("exchanges a code only for the client and redirect URI it was issued to", async () => {
+    const clientId = await registeredClientId();
+    const { code_verifier, code_challenge } = await pkceChallenge();
+    const code = (await authorizeAs(OWNER, clientId, code_challenge)).searchParams.get("code") ?? "";
+    const request = { grant_type: "authorization_code", client_id: clientId, code, code_verifier, redirect_uri: CLAUDE_CALLBACK };
+
+    const otherClient = await token({ ...request, client_id: await registeredClientId() });
+    expect(otherClient.status).toBe(400);
+    expect((await json(otherClient))["error"]).toBe("invalid_grant");
+
+    const otherRedirect = await token({ ...request, redirect_uri: "https://claude.com/api/mcp/auth_callback" });
+    expect(otherRedirect.status).toBe(400);
+    expect((await json(otherRedirect))["error"]).toBe("invalid_grant");
+  });
+
+  it("refreshes tokens only for the client they were issued to", async () => {
+    const client = { client_id: await registeredClientId() };
+    const issued = await signIn(client);
+    const other = await refresh({ client_id: await registeredClientId() }, issued.refresh_token);
+    expect(other.status).toBe(400);
+    expect((await json(other))["error"]).toBe("invalid_grant");
+    expect((await refresh(client, issued.refresh_token)).status).toBe(200);
   });
 
   it("denies another GitHub account even if it took over the allowed login name", async () => {
