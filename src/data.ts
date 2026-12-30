@@ -8,7 +8,7 @@ import {
   type DateRange,
 } from "./dates.js";
 import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
-import type { GarminClient } from "./garmin/client.js";
+import { MissingActivity, type GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, DailySummary, FitnessAge, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
   REUSE_FETCH_MS,
@@ -20,6 +20,8 @@ import {
   type StoredActivity,
   type SyncRun,
 } from "./store.js";
+
+const FITNESS_AGE_REUSE_MS = 60 * 60 * 1000;
 
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
@@ -42,7 +44,7 @@ function clampToToday(range: DateRange): DateRange | null {
 
 export class GarminData {
   #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
-  #fitnessAge: { date: string; answer: Promise<FitnessAge> } | undefined;
+  #fitnessAge: { date: string; fetchedAt: number; answer: Promise<FitnessAge> } | undefined;
   readonly #refreshes = new Map<FetchKind, Promise<void>>();
 
   constructor(
@@ -83,7 +85,7 @@ export class GarminData {
   #storedAgain(id: number): StoredActivity {
     const refreshed = this.store.activity(id);
     if (refreshed === undefined) {
-      throw new Error(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
+      throw new MissingActivity(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
     }
     return refreshed;
   }
@@ -154,9 +156,10 @@ export class GarminData {
 
   fitnessAgeToday(): Promise<FitnessAge> {
     const date = localToday();
-    if (this.#fitnessAge?.date !== date) {
+    const fetchedAt = Date.now();
+    if (this.#fitnessAge?.date !== date || fetchedAt - this.#fitnessAge.fetchedAt >= FITNESS_AGE_REUSE_MS) {
       const answer = this.client.fitnessAge(date);
-      this.#fitnessAge = { date, answer };
+      this.#fitnessAge = { date, fetchedAt, answer };
       answer.catch(() => {
         if (this.#fitnessAge?.answer === answer) this.#fitnessAge = undefined;
       });
@@ -187,7 +190,7 @@ export class GarminData {
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
     if (stored === undefined) {
-      throw new Error(
+      throw new MissingActivity(
         `Garmin returned activity ${String(id)} but not in the activity list for its day, so it may have just been deleted. Use list_activities to find current activity IDs.`,
       );
     }
