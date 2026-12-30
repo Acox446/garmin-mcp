@@ -163,6 +163,16 @@ describe("private API", () => {
     expect(await ask("/activities/999999")).toEqual({ status: 404, body: JSON.stringify({ error: "Garmin no longer has this activity." }) });
   });
 
+  it("asks again for a fitness age that Garmin did not have yet", async () => {
+    const fitnessAge = async () => (JSON.parse((await ask("/patterns")).body) as { fitness: { fitness_age: { fitness_age: number } | null } }).fitness.fitness_age;
+    stubGarmin((url) => (url.pathname.startsWith("/fitnessage-service") ? Response.json({ chronologicalAge: 35 }) : garmin(url)));
+    const early = await fitnessAge();
+    vi.setSystemTime(new Date(`${TODAY}T21:30:00Z`));
+    stubGarmin(garmin);
+    expect(await fitnessAge()).toMatchObject({ fitness_age: 29.5 });
+    expect(early).not.toMatchObject({ fitness_age: 29.5 });
+  });
+
   it("averages each day over the 7 days ending on it, reaching back before the first day asked for", async () => {
     const restingHr = new Map(DAYS.map((date, index) => [date, 40 + index]));
     stubGarmin((url) =>

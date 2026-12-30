@@ -177,7 +177,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
-| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` or the private API's `/patterns` is called: one answer is kept for the day, until the server restarts |
+| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` or the private API's `/patterns` is called: one answer is reused for an hour |
 
 The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 

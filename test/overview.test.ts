@@ -523,7 +523,7 @@ describe("get_athlete_context", () => {
     ]);
   });
 
-  it("asks Garmin for the fitness age once a day, and leaves it out while Garmin has none", async () => {
+  it("asks Garmin for the fitness age once an hour, and leaves it out while Garmin has none", async () => {
     freezeMadridEvening();
     const requests = stubAccount([], []);
     const client = await connect();

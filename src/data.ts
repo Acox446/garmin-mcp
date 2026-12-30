@@ -21,6 +21,8 @@ import {
   type SyncRun,
 } from "./store.js";
 
+const FITNESS_AGE_REUSE_MS = 60 * 60 * 1000;
+
 type ActivityWithDetail = StoredActivity & { detail: ActivityDetail };
 
 function unreadableFile(id: number, reason: string): Error {
@@ -42,7 +44,7 @@ function clampToToday(range: DateRange): DateRange | null {
 
 export class GarminData {
   #zones: { fetchedAt: number; zones: Promise<HeartRateZones[]> } | undefined;
-  #fitnessAge: { date: string; answer: Promise<FitnessAge> } | undefined;
+  #fitnessAge: { date: string; fetchedAt: number; answer: Promise<FitnessAge> } | undefined;
   readonly #refreshes = new Map<FetchKind, Promise<void>>();
 
   constructor(
@@ -154,9 +156,10 @@ export class GarminData {
 
   fitnessAgeToday(): Promise<FitnessAge> {
     const date = localToday();
-    if (this.#fitnessAge?.date !== date) {
+    const fetchedAt = Date.now();
+    if (this.#fitnessAge?.date !== date || fetchedAt - this.#fitnessAge.fetchedAt >= FITNESS_AGE_REUSE_MS) {
       const answer = this.client.fitnessAge(date);
-      this.#fitnessAge = { date, answer };
+      this.#fitnessAge = { date, fetchedAt, answer };
       answer.catch(() => {
         if (this.#fitnessAge?.answer === answer) this.#fitnessAge = undefined;
       });
