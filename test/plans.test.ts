@@ -385,6 +385,14 @@ describe("a plan against the laps run without a guided workout", () => {
     expect(compared.steps).toMatchObject([{ reps_done: 1, done: [{ laps: [1, 2, 3], duration: "0:16:30" }] }]);
   });
 
+  it("give what was measured in the unit the plan judges, whatever the sport", async () => {
+    const plan = (metric: string, from: string, to: string) => [{ steps: [{ type: "interval", duration: "45:00", target: { metric, from, to } }] }];
+    const run = await comparePlan(plan("speed", "10", "12"), [km(), km(), km()]);
+    expect(run.steps[0]?.done).toMatchObject([{ avg_speed_kmh: 10.9, result: "on_target" }]);
+    const ride = await comparePlan(plan("pace", "5:00", "6:00"), [km(), km(), km()], "cycling");
+    expect(ride.steps[0]?.done).toMatchObject([{ avg_pace: "5:30/km", result: "on_target" }]);
+  });
+
   it.each([
     ["fixed lengths", TRACK.steps],
     ["an open warm-up that could swallow every lap", [{ steps: [{ type: "warmup" }] }, { repeat: 5, steps: [{ type: "interval", distance_m: 1000 }, { type: "recovery", duration: "2:00" }] }]],
