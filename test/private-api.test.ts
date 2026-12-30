@@ -9,7 +9,7 @@ import { openDatabase } from "../src/db.js";
 import { GoalStore } from "../src/goals.js";
 import { PlanStore } from "../src/plans.js";
 import { createPrivateApi } from "../src/private-api.js";
-import { activity, dailySummary, freezeMadridEvening, garminData, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
+import { activity, dailySummary, FITNESS_AGE, freezeMadridEvening, garminData, sleepNight, stubGarmin, TODAY, YESTERDAY } from "./support.js";
 
 const HISTORY_START = addDays(TODAY, -24);
 const DAYS = eachDate({ start: HISTORY_START, end: TODAY });
@@ -35,10 +35,12 @@ function garmin(url: URL): Response {
   }
   if (url.pathname.startsWith("/usersummary-service")) return Response.json({ data: days.map(dailySummary) });
   if (url.pathname.startsWith("/sleep-service")) return Response.json(days.map(sleepNight));
+  if (url.pathname.startsWith("/fitnessage-service")) return Response.json(FITNESS_AGE);
   return Response.json(url.pathname.startsWith("/hrv-service") ? null : []);
 }
 
 let server: Server;
+let plans: PlanStore;
 
 function ask(path: string, host = "127.0.0.1", method = "GET"): Promise<{ status: number | undefined; body: string }> {
   const { port } = server.address() as AddressInfo;
@@ -60,8 +62,9 @@ beforeEach(async () => {
   vi.stubEnv("GARMIN_MCP_DATA_DIR", mkdtempSync(join(tmpdir(), "garmin-mcp-private-api-")));
   stubGarmin(garmin);
   const db = openDatabase(":memory:");
+  plans = new PlanStore(db);
   await new Promise<void>((resolve) => {
-    server = createPrivateApi(garminData(db), new GoalStore(db), new PlanStore(db)).listen(0, "127.0.0.1", () => {
+    server = createPrivateApi(garminData(db), new GoalStore(db), plans).listen(0, "127.0.0.1", () => {
       resolve();
     });
   });
@@ -91,6 +94,8 @@ describe("private API", () => {
     const history = JSON.parse(body) as Record<string, unknown[]>;
     expect(history["range"]).toEqual({ start: addDays(TODAY, -6), end: TODAY });
     expect(history["sleep"]).toHaveLength(7);
+    expect(history["body_battery"]).toHaveLength(7);
+    expect(history["body_battery"]?.[0]).toEqual({ date: addDays(TODAY, -6), body_battery_min: 22, body_battery_max: 88, body_battery_charged: 61, body_battery_drained: 58 });
   });
 
   it("lists the last 7 days' activities without names or coordinates", async () => {
@@ -107,6 +112,55 @@ describe("private API", () => {
     expect(JSON.parse(body)).toMatchObject({ history_days: 25, usual_load: { days: 25 }, running_performance: { runs_considered: 25 } });
     expect(body).not.toContain(PRIVATE_NAME);
     expect(body).not.toMatch(/latitude/i);
+  });
+
+  it("plans from this Monday to 13 days ahead, saying what became of each workout", async () => {
+    const plan = (date: string, sport: "running" | "strength") => plans.add({ date, sport, title: "Session", note: null, steps: [] });
+    const [sunday, monday, wednesday] = [YESTERDAY, TODAY, addDays(TODAY, 2)];
+    vi.setSystemTime(new Date(`${wednesday}T20:00:00Z`));
+    plan(sunday, "running");
+    plan(monday, "running");
+    plan(monday, "strength");
+    plan(wednesday, "strength");
+    plan(addDays(wednesday, 13), "strength");
+    plan(addDays(wednesday, 14), "strength");
+    const { planned } = JSON.parse((await ask("/today")).body) as { planned: { date: string; status: string }[] };
+    expect(planned.map(({ date, status }) => [date, status])).toEqual([
+      [monday, "done"],
+      [monday, "skipped"],
+      [wednesday, "planned"],
+      [addDays(wednesday, 13), "planned"],
+    ]);
+  });
+
+  it("answers patterns with the fitness age", async () => {
+    expect(JSON.parse((await ask("/patterns")).body)).toMatchObject({ fitness: { vo2max: null, fitness_age: { fitness_age: 29.5, chronological_age: 35 } } });
+  });
+
+  it("answers patterns when Garmin does not give the fitness age", async () => {
+    stubGarmin((url) => (url.pathname.startsWith("/fitnessage-service") ? new Response("", { status: 500 }) : garmin(url)));
+    const { status, body } = await ask("/patterns");
+    expect(status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ fitness: { fitness_age: null } });
+  });
+
+  it("answers one activity with the plan it fulfils, without its name or coordinates", async () => {
+    plans.add({ date: TODAY, sport: "running", title: "Easy run", note: null, steps: [] });
+    stubGarmin((url) =>
+      url.pathname.startsWith("/activity-service")
+        ? Response.json({ activityId: DAYS.length, activityName: PRIVATE_NAME, activityTypeDTO: { typeKey: "running" }, summaryDTO: { startTimeGMT: `${TODAY}T07:00:00.0`, startLatitude: 40.41528 } })
+        : garmin(url),
+    );
+    const { status, body } = await ask(`/activities/${String(DAYS.length)}`);
+    expect(status).toBe(200);
+    expect(JSON.parse(body)).toMatchObject({ id: DAYS.length, date: TODAY, followed_workout: null, plan: { title: "Easy run", status: "done", steps: [] } });
+    expect(body).not.toContain(PRIVATE_NAME);
+    expect(body).not.toMatch(/latitude/i);
+  });
+
+  it("answers 404 for an activity Garmin does not have", async () => {
+    stubGarmin((url) => (url.pathname.startsWith("/activity-service") ? new Response("", { status: 404 }) : garmin(url)));
+    expect(await ask("/activities/999999")).toEqual({ status: 404, body: JSON.stringify({ error: "Garmin no longer has this activity." }) });
   });
 
   it("averages each day over the 7 days ending on it, reaching back before the first day asked for", async () => {
@@ -207,7 +261,7 @@ describe("private API", () => {
     expect(JSON.parse((await ask("/today")).body)).toMatchObject({ sleep: null });
   });
 
-  it.each(["/history", "/history?days=6", "/history?days=93", "/history?days=x"])("refuses %s", async (path) => {
+  it.each(["/history", "/history?days=6", "/history?days=93", "/history?days=x", "/activities/x"])("refuses %s", async (path) => {
     expect((await ask(path)).status).toBe(400);
   });
 

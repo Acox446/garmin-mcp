@@ -153,9 +153,10 @@ With `PRIVATE_API_PORT` set, the server also answers plain JSON on a second port
 
 | Request | Returns |
 | --- | --- |
-| `GET /today` | `get_today`, with the last 7 days' activities, the full `get_readiness` and `get_training_load` summaries and `previous_weeks_load`: the load of each complete 7-day block before the current one, newest first, up to 4 |
-| `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, plus the nights and the sessions |
-| `GET /patterns` | `get_patterns` and `get_running_performance` for today |
+| `GET /today` | `get_today`, with `planned` instead of `planned_today`: the workouts from this Monday to 13 days ahead and what became of each; with the last 7 days' activities, the full `get_readiness` and `get_training_load` summaries and `previous_weeks_load`: the load of each complete 7-day block before the current one, newest first, up to 4 |
+| `GET /history?days=N` | The last N days (7 to 92): each day's HRV, resting HR, sleep, breathing and stress with the 7-day mean `get_readiness` uses, the lowest and highest Body Battery with what was charged and drained, plus the nights and the sessions |
+| `GET /patterns` | `get_patterns` and `get_running_performance` for today, and in `fitness` the VO2 max and fitness age of `get_athlete_context` |
+| `GET /activities/:id` | `get_activity`; 404 when Garmin does not have it |
 | `POST /refresh` | Reads yesterday and today again from Garmin, also when they were read less than a minute ago, and returns the records read per data type |
 
 Here "today" lasts until you have slept: after midnight these requests stay on the day before until that night's sleep arrives or half of your usual night has passed (midnight, with fewer than 7 nights known). `day_ends_at` in `/today` says when that is. `watch_data_through` and the Body Battery values also include what the watch has recorded since midnight.
@@ -176,7 +177,7 @@ All `GET`, on `https://personal.connectapi.garmin.com`, taken from Garmin's Pers
 | `/usersummary-service/v2/dailysummaries` | Daily summaries |
 | `/metrics-service/metrics/maxmet/daily/{start}/{end}` | VO2 max |
 | `/biometric-service/heartRateZones/v2` | HR zones |
-| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` is called: one answer is kept for the day, until the server restarts |
+| `/fitnessage-service/fitnessage/v2/{date}` | Fitness age, only when `get_athlete_context` or the private API's `/patterns` is called: one answer is kept for the day, until the server restarts |
 
 The API key is exchanged for a short-lived bearer token at `/personalapitoken-service/personal-api/personal-api-key/token`.
 
@@ -293,6 +294,7 @@ The tests set the time zone to `Europe/Madrid` and stub every network call.
 | `src/register.ts` | The list of tools and the instructions sent to Claude |
 | `src/tools.ts`, `src/views.ts`, `src/reports.ts` | Data, analysis and goal tools and the JSON they return |
 | `src/overview.ts` | `get_today` and `get_athlete_context` |
+| `src/activity-report.ts` | One activity with the workout followed or planned, for `get_activity` and the private API |
 | `src/private-api.ts` | The optional JSON API for a local dashboard |
 | `src/compare.ts`, `src/periods.ts`, `src/trend.ts`, `src/activity-comparison.ts`, `src/metrics.ts` | Comparison and trend tools |
 | `src/status.ts` | `server_status` and the Garmin key expiry warnings |

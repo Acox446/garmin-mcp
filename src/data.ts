@@ -8,7 +8,7 @@ import {
   type DateRange,
 } from "./dates.js";
 import { parseActivityFile, UnreadableActivityFile, type ParsedActivityFile } from "./fit.js";
-import type { GarminClient } from "./garmin/client.js";
+import { MissingActivity, type GarminClient } from "./garmin/client.js";
 import type { ActivityDetail, DailySummary, FitnessAge, HeartRateZones, SummarizedActivity } from "./garmin/schemas.js";
 import {
   REUSE_FETCH_MS,
@@ -83,7 +83,7 @@ export class GarminData {
   #storedAgain(id: number): StoredActivity {
     const refreshed = this.store.activity(id);
     if (refreshed === undefined) {
-      throw new Error(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
+      throw new MissingActivity(`Activity ${String(id)} is no longer in Garmin Connect. Use list_activities to find current activity IDs.`);
     }
     return refreshed;
   }
@@ -187,7 +187,7 @@ export class GarminData {
     await this.activities({ start: date, end: date }, true);
     const stored = this.store.activity(id);
     if (stored === undefined) {
-      throw new Error(
+      throw new MissingActivity(
         `Garmin returned activity ${String(id)} but not in the activity list for its day, so it may have just been deleted. Use list_activities to find current activity IDs.`,
       );
     }

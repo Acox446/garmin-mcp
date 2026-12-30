@@ -1,10 +1,10 @@
 import type { CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { activityReport } from "./activity-report.js";
 import type { GarminData } from "./data.js";
 import { addDays, dayCount, eachDate, isIsoDate, localToday, mondayOf, TIME_ZONE, type DateRange } from "./dates.js";
 import { parseDuration, raceGoalView, type GoalStore } from "./goals.js";
 import {
-  followedWorkoutReport,
   patternsReport,
   readinessReport,
   readinessSummary,
@@ -13,11 +13,10 @@ import {
   trainingLoadReport,
   trainingLoadSummary,
 } from "./insights.js";
-import { outcomesBetween, planOfActivity, type PlanStore } from "./plans.js";
+import { outcomesBetween, type PlanStore } from "./plans.js";
 import { hrvBaselineRange, weekRange, weeklyReport } from "./reports.js";
 import {
   activityListItem,
-  activityView,
   dailySummaryBriefView,
   dailySummaryView,
   hrvDays,
@@ -204,14 +203,7 @@ export function registerTools(server: McpServer, data: GarminData, goals: GoalSt
       inputSchema: activityId,
       annotations: READ_ONLY,
     },
-    async ({ id }) => {
-      const { summary, detail } = await data.activity(id);
-      return json({
-        ...activityView(summary, detail),
-        followed_workout: await followedWorkoutReport(data, detail),
-        plan: await planOfActivity(data, plans, summary, localToday()),
-      });
-    },
+    async ({ id }) => json(await activityReport(data, plans, id, localToday())),
   );
 
   server.registerTool(

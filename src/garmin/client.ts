@@ -31,6 +31,8 @@ const SERVER_ERROR_STATUS = 500;
 
 export class GarminTemporarilyUnavailable extends Error {}
 
+export class MissingActivity extends Error {}
+
 class GarminApiError extends Error {
   constructor(
     readonly status: number,
@@ -146,7 +148,7 @@ export class GarminClient {
       return await this.#getJson(`/activity-service/activity/${String(activityId)}`, activityDetailSchema);
     } catch (error) {
       if (error instanceof GarminApiError && MISSING_ACTIVITY_STATUSES.has(error.status)) {
-        throw new Error(`Garmin has no activity ${String(activityId)} in this account. Use list_activities to find activity IDs.`, {
+        throw new MissingActivity(`Garmin has no activity ${String(activityId)} in this account. Use list_activities to find activity IDs.`, {
           cause: error,
         });
       }
